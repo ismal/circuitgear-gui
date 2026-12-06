@@ -806,6 +806,8 @@ proc ::usbSerial::closeSerialPort {} {
 	after cancel $scope::recoverId
 	after cancel $scope::stripPollId
 	after cancel $scope::acquireId
+	after cancel $scope::unstickId
+	set scope::unstickPhase 0
 	set scope::pendingCaptures 0
 	#The watchdog's "no reply" timers must not carry over either: the request that was waiting when
 	#the connection dropped would otherwise count as lost right after the next connect

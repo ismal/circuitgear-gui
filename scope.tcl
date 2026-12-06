@@ -103,6 +103,14 @@ set stripWatchSince 0
 #to ignore captures it did not ask for).  Reset to 0 whenever a reply is considered lost.
 set pendingCaptures 0
 
+#Recovery from the CGM-101's stuck trigger (scope::unstickTrigger): 1 while waiting for the stale
+#reply to the first recovery capture, the timer that gives up waiting for it, when recoveries were
+#started (ms), and the rate code of the last capture request
+set unstickPhase 0
+set unstickId ""
+set unstickTimes {}
+set requestedRate ""
+
 }
 
 # scope::buildScope
@@ -184,8 +192,21 @@ proc scope::processData {data} {
 	if {($::deviceType=="mini")||($::deviceType=="sig")} {
 		#Pull the trigger state out of the data
 		set triggerState [lindex $data 0]
-		# IS adds: looks like if the triggering was done, the byte is 2, but if it was not then it is either 1 or 3 depending on the timescale (smaller ot larger than 1ms) 
+		# IS adds: looks like if the triggering was done, the byte is 2, but if it was not then it is either 1 or 3 depending on the timescale (smaller ot larger than 1ms)
 		set data [lrange $data 1 end]
+	}
+
+	#CGM-101 stuck trigger (scope::unstickTrigger): the stale reply to the first recovery capture is
+	#thrown away, and a stale capture starts a recovery instead of being shown
+	if {$::deviceType eq "mini"} {
+		if {$scope::unstickPhase == 1} {
+			scope::unstickStep2 1
+			return
+		}
+		if {($triggerState == 1) && ($scope::requestedRate in {0 1 2 3 4 5})
+				&& ($timebase::timebaseMode eq "normal") && [scope::unstickTrigger]} {
+			return
+		}
 	}
 	
 	
@@ -374,8 +395,70 @@ proc scope::acquireWaveform {} {
 	
 	#Request a new capture
 	set scope::lastRequest [clock milliseconds]
+	set scope::requestedRate [timebase::getPrescaler]
 	incr scope::pendingCaptures
 	sendCommand c
+}
+
+# scope::unstickTrigger
+#
+# The CGM-101 firmware (V1.2.1) can get its trigger stuck: a timer flag is left set, so every capture
+# request is answered at once with the previous capture's samples and trigger byte 1, and the
+# capture it then takes is never sent.  It happens after the Manual Trigger button (M), and after a
+# rate change (B) that isn't followed by a capture within the auto-trigger time (for example when the
+# GUI quits); it lasts until the device is unplugged.  At the fast rates (codes 0-5) byte 1 means
+# exactly this: the other captures have 2 (triggered) or 3 (auto trigger).  See
+# docs/CGM-101-firmware.md, "Known problems".
+#
+# Recovery, tested on the device: auto trigger off and the level out of reach, then a capture request.
+# Its reply comes at once (stale, thrown away) and clears the flag.  A second request then waits
+# for a trigger with the capture interrupt properly on; the user's level and auto trigger setting are
+# sent again, and its reply is a good capture (2, or 3 from the auto trigger), processed as usual.
+# Returns 1 when a recovery was started (the stale capture is not shown).
+proc scope::unstickTrigger {} {
+	variable unstickTimes
+	set now [clock milliseconds]
+	#At most 3 times in 10 s: if byte 1 keeps coming, something else is going on, and recovering
+	#would only hold the scope up
+	set recent {}
+	foreach t $unstickTimes {if {$now - $t < 10000} {lappend recent $t}}
+	if {[llength $recent] >= 3} {
+		set unstickTimes $recent
+		puts "SCOPE: trigger byte 1 at a fast rate again; not recovering (3 times in 10 s already)"
+		return 0
+	}
+	lappend recent $now
+	set unstickTimes $recent
+	puts "SCOPE: capture with trigger byte 1 at a fast rate: the device's trigger is stuck, recovering"
+
+	set scope::unstickPhase 1
+	sendCommand r
+	sendCommand "T 4095"
+	set scope::lastRequest $now
+	incr scope::pendingCaptures
+	sendCommand c
+	#If the device wasn't stuck after all, this request waits for a trigger that can't come: carry on
+	#without its reply after a while (the next request replaces it)
+	after cancel $scope::unstickId
+	set scope::unstickId [after 500 {scope::unstickStep2 0}]
+	return 1
+}
+
+# scope::unstickStep2
+#
+# Second step of scope::unstickTrigger, when the first recovery capture has answered (answered 1) or
+# hasn't within 500 ms (answered 0)
+proc scope::unstickStep2 {answered} {
+	after cancel $scope::unstickId
+	if {$scope::unstickPhase != 1} {return}
+	set scope::unstickPhase 0
+	#A request that was never answered is replaced by this one: it gets only one reply
+	if {$answered} {incr scope::pendingCaptures}
+	set scope::lastRequest [clock milliseconds]
+	sendCommand c
+	#The user's trigger level and auto trigger setting (trigger::selectTriggerMode)
+	trigger::updateTriggerLevel
+	sendCommand [expr {($trigger::triggerMode eq "Auto") ? "R" : "r"}]
 }
 
 # scope::watchdog

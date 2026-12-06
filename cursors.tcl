@@ -561,7 +561,18 @@ proc cursor::moveHysteresis { yPos upperLower} {
 	} else {
 		if {$yPos < $cursor::trigPos} {set yPos $cursor::trigPos}
 	}
-	
+
+	#CGM-101: not closer to the trigger level than trigger::minHysteresis half A/D steps, below which
+	#the hardware fires on the wrong slope (CGRMINI.tcl).  The inverse of trigger::updateHysteresis.
+	if {($::deviceType eq "mini") && [info exists trigger::minHysteresis]} {
+		set minDiff [expr {$trigger::minHysteresis*$stepSize/2.0/$boxSize*($display::yAxisEnd-$display::yAxisStart)/10.0}]
+		if {$upperLower=="upper"} {
+			if {$yPos > $cursor::trigPos-$minDiff} {set yPos [expr {$cursor::trigPos-$minDiff}]}
+		} else {
+			if {$yPos < $cursor::trigPos+$minDiff} {set yPos [expr {$cursor::trigPos+$minDiff}]}
+		}
+	}
+
 	#Calculate the difference between the trigger cursor
 	#and its reference in A/D units
 	set difference [expr {$cursor::trigPos-$yPos}]

@@ -493,6 +493,13 @@ proc trigger::updateHysteresis {} {
 	set voltage [expr {$numDiv*$boxSize}]
 	set trigger::triggerLow [expr {abs(round($voltage/($stepSize/2.0)))}]
 
+	#CGM-101: at least minHysteresis (see CGRMINI.tcl; the cursors already stop there, this catches
+	#rounding)
+	if {($::deviceType eq "mini") && [info exists trigger::minHysteresis]} {
+		set trigger::triggerHigh [expr {max($trigger::triggerHigh, $trigger::minHysteresis)}]
+		set trigger::triggerLow [expr {max($trigger::triggerLow, $trigger::minHysteresis)}]
+	}
+
 	sendCommand "H $trigger::triggerLow $trigger::triggerHigh"
 
 }

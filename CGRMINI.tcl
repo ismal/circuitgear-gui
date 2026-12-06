@@ -43,12 +43,14 @@ set ::cgrMiniLoaded 1
 
 #Hysteresis in half A/D steps either side of the trigger level.  Measured on a CGM-101 (1 kHz sine,
 #250 kS/s): with 15 15 or less the hardware fired on the wrong slope in about 70% of the captures,
-#with 20 20 to 60 60 never; 25 leaves some margin.
+#with 20 20 to 60 60 never; 25 leaves some margin.  The hysteresis cursors can't be dragged below
+#minHysteresis (cursor::moveHysteresis, trigger::updateHysteresis).
 namespace eval trigger {
 	if {$::firstMiniLoad} {
 		set triggerHigh 25
 		set triggerLow 25
 	}
+	set minHysteresis 20
 }
 
 namespace eval timebase {

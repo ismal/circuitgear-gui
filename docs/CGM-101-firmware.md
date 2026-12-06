@@ -242,6 +242,10 @@ The route (a full decode of the image confirms it):
 
 `B` does not restart the auto-trigger timer: only `R` and `c` do. The timer was still running in the trials above, most likely because the test script's second `R` reached the device late. A non-blocking Tcl serial write waits for the event loop. The GUI always sends `c` straight after `B`, but quitting the GUI right after a `B` leaves the device stuck.
 
+**A sure way to cause it** (4 of 4): `a 62500` (2 s), `R`, `B3`, then no `c` for 2.6 s.
+
+**GUI 2.16+ recovers by itself** (`scope::unstickTrigger` in `scope.tcl`). At the fast rates (codes `0`–`5`) a capture with trigger byte 1 can only come from this state, and its samples are the previous capture's. The GUI throws it away and sends `r`, `T 4095` and `c`. It throws away that capture's immediate stale reply, sends `c` again, then the user's level and `R`/`r`. The next reply is a good capture. If byte 1 keeps coming, it stops recovering after 3 times in 10 s. Tested in the GUI, 4 of 4 in Auto and Normal mode, with no stale capture drawn. Without a signal, `R` with the level out of reach also gives a good capture (byte 3).
+
 **Possible firmware fix:** clear TCC0's overflow flag in `c` before switching its interrupt on. That is 6 bytes at `0x0902` replaced by a call to 12 new bytes. Not applied: it would need a firmware upgrade of the device.
 
 **With a narrow hysteresis band the trigger fires on the wrong slope.** Measured on a CGM-101, 1 kHz sine of about 3 V peak to peak on channel A, 250 kHz sample rate, level at the middle of the signal, rising edge, 40 captures per setting:
@@ -255,7 +259,7 @@ The route (a full decode of the image confirms it):
 
 All these captures have trigger byte 2. In the wrong-slope captures the trace crosses the level *falling* a few samples before the trigger point. The rising-edge captures cross it rising a few samples after it, at 1 MHz to 25.6 kHz sample rates as well. The step between 15 and 20 is sharp, so this is not noise. The positions fit a trigger that fires at the *arm* threshold, at the moment of arming. The cause is not proven. Likely: with the two references closer together than the comparators' own hysteresis, or with the switching glitch of AC0 being turned off on the shared input pin, AC1 gives a falling edge right after the arm interrupt has cleared its flag. Sending `B` before each `c` makes no difference.
 
-In the GUI the trace then jumps sideways by half a period on most captures. GUI 2.16+ uses `H 25 25` as the Mini's default, and aligns each capture on the first crossing in the trigger direction (`display::triggerCrossing`), so the trace stays still even with a narrow band.
+In the GUI the trace then jumps sideways by half a period on most captures. GUI 2.16+ uses `H 25 25` as the Mini's default, and the hysteresis cursors can't be dragged below 20 (`trigger::minHysteresis`). It also aligns each capture on the first crossing in the trigger direction (`display::triggerCrossing`).
 
 **Where the edge lands.** On a triggered capture the level crossing comes *after* the trigger point, by about 1–10 samples for the signals the GUI test used and by 20–30 samples for a slow edge (1 kHz sine at 250 kHz). A larger `H` moves it closer.
 
