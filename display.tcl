@@ -495,68 +495,67 @@ proc display::drawAxes {} {
 #
 # This procedure plots the A and B traces on the oscilloscope display using the data currently stored in the 
 # scope::scopeData array.
+proc display::triggerCrossing {dataA dataB center} {
+	#Where the trigger source trace first crosses the trigger level in the trigger direction, from
+	#just before the buffer centre on, in samples of the capture, with the fraction found by
+	#straight-line interpolation between the two samples on either side.
+	#Measured on a CGM-101: the edge lands after the centre, by 1 to 8 samples for a fast edge and
+	#by 20 to 30 samples for a 1 kHz sine at 250 kS/s (the comparators fire at the far side of the
+	#hysteresis band, after a delay).  With a narrow hysteresis band (H 15 15 or less) the
+	#hardware also fires on the wrong slope, right when it arms, in about 70% of the captures;
+	#the first right-slope crossing is then about half a period later, and aligning on it keeps
+	#the trace still.  The search goes as far as the samples on the screen allow, so the right
+	#side of the screen stays filled.
+	#Returns "" when the trace does not cross the level there.
+	set ch [string toupper $trigger::triggerSource]
+	set data [expr {$ch eq "A" ? $dataA : $dataB}]
+	set level [vertical::voltageToSample $cursor::triggerVoltage $ch]
+	#Samples get smaller as the voltage rises; the other way round on an inverted channel
+	set rising [expr {($trigger::triggerSlope eq "rising") != [set vertical::invert$ch]}]
+	#Samples on the screen right of the trigger cursor
+	set onScreen [expr {10.0*$timebase::timebaseSetting/($timebase::sampleIncrement*[timebase::getSamplingPeriod])}]
+	set right [expr {(1.0-$cursor::timeRatio)*$onScreen}]
+	set first [expr {max(1, $center-3)}]
+	set last [expr {min([llength $data]-1, max($center+14, int(floor([llength $data]-1-$right))))}]
+	for {set i $first} {$i <= $last} {incr i} {
+		set prev [lindex $data [expr {$i-1}]]
+		set cur [lindex $data $i]
+		if {$prev eq "" || $cur eq "" || $prev == $cur} continue
+		if {$rising ? (($prev > $level) && ($cur <= $level)) : (($prev < $level) && ($cur >= $level))} {
+			return [expr {$i-1 + double($prev-$level)/($prev-$cur)}]
+		}
+	}
+	return ""
+}
+
 proc display::plotData {} {
 
 	#Get the current scope data
 	set dataA [lindex $scope::scopeData 0]
 	set dataB [lindex $scope::scopeData 1]
 		
-	#Decide if we need to interpolate the data
-	if {[timebase::getSamplingPeriod] < 100E-6} {
-		if {$::interpEnable} {
-			set dataA [interpolation::interpolate $dataA]
-			set dataB [interpolation::interpolate $dataB]
-			set samplePeriod [expr {[timebase::getSamplingPeriod]/5.0}]
-			#The trigger sample is always mid-way through the sample buffer
-			set triggerSample [expr {$scope::sampleDepth/4.0*10}]
-		} else {
-			set triggerSample [expr {$scope::sampleDepth/2}]
-			set samplePeriod [timebase::getSamplingPeriod]
-		}
-	} else {
-		set samplePeriod [timebase::getSamplingPeriod]
-		#The trigger sample is always mid-way through the sample buffer
-		set triggerSample [expr {$scope::sampleDepth/2}]
+	#The trigger point is mid-way through the sample buffer, in samples of the capture.  On a
+	#triggered capture it is moved to where the trace really crosses the trigger level, to a
+	#fraction of a sample (display::triggerCrossing): the hardware can only trigger on whole
+	#samples, which made the trace jump sideways by up to a sample from one capture to the next.
+	set triggerSample [expr {$scope::sampleDepth/2}]
+	if {(($::deviceType=="mini")||($::deviceType=="sig")) && ([timebase::getSamplingPeriod] < 100E-6)
+			&& ($scope::triggerState == 2)} {
+		set crossing [display::triggerCrossing $dataA $dataB $triggerSample]
+		if {$crossing ne ""} {set triggerSample $crossing}
 	}
-	
-	
-	if {($::deviceType=="mini")||($::deviceType=="sig")} {
-		#On the fastest timebase, the trigger point can jitter slightly, align it, if necessary
-		if {([timebase::getSamplingPeriod] < 100E-6)&&($scope::triggerState ==2)} {
-			#Get the trigger level, in samples (from the ground marker, with Invert, like the hardware)
-			set triggerLevel [vertical::voltageToSample $cursor::triggerVoltage $trigger::triggerSource]
-			if {($trigger::triggerSource=="A")||($trigger::triggerSource=="a")} {
-				set searchData $dataA
-			} else {
-				set searchData $dataB
-			}
-			#Samples get smaller as the voltage rises; the other way round on an inverted channel
-			set rising [expr {($trigger::triggerSlope eq "rising") != [set vertical::invert[string toupper $trigger::triggerSource]]}]
-			for {set i 0} {$i <= 10} {incr i} {
-				set prevSample [lindex $searchData [expr {$triggerSample+($i-1)}]]
-				set currentSample [lindex $searchData [expr {$triggerSample+$i}]]
-				if {$rising} {
-					if {($currentSample <= $triggerLevel)&&($prevSample > $triggerLevel)} {
-						set triggerSample [expr {$triggerSample+$i}]
-						break
-					}
-				} else {
-					if {($currentSample >= $triggerLevel)&&($prevSample < $triggerLevel)} {
-						set triggerSample [expr {$triggerSample+$i}]
-						break
-					}
-				}
-			}
-		}
-	}
-	
 	#The math trace and the cursor measurements use the same sample-to-screen mapping
-	#(display::sampleMapping).  The interpolated path counts in interpolated samples, so record
-	#the plain trigger sample there.
-	if {$samplePeriod == [timebase::getSamplingPeriod]} {
-		set display::lastTriggerSample $triggerSample
-	} else {
-		set display::lastTriggerSample [expr {$scope::sampleDepth/2}]
+	#(display::sampleMapping), in samples of the capture
+	set display::lastTriggerSample $triggerSample
+
+	#Decide if we need to interpolate the data
+	set samplePeriod [timebase::getSamplingPeriod]
+	if {($samplePeriod < 100E-6) && $::interpEnable} {
+		#5 points per sample, starting at sample 1: sample t is interpolated point 5*(t-1)
+		set dataA [interpolation::interpolate $dataA]
+		set dataB [interpolation::interpolate $dataB]
+		set samplePeriod [expr {$samplePeriod/5.0}]
+		set triggerSample [expr {5.0*($triggerSample-1)}]
 	}
 	
 	#Create lists for screen points

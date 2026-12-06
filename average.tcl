@@ -42,8 +42,9 @@ namespace eval average {
 # Digital Average.  Each frame (a list x0 y0 x1 y1 ... in screen coordinates, as display::plotData
 # makes it) is placed on a fixed grid of x positions with the sample spacing, and every grid point
 # is averaged over the last levelsOfAverage frames that reach it (running sums with a count per
-# point).  The trigger jitter correction moves the samples by whole sample steps, so they stay on
-# the grid.  (The average used to add up points by their index: when the jitter correction made
+# point).  The grid is anchored on the trigger point; the trigger alignment moves the samples by a
+# fraction of a sample from frame to frame, so each frame is resampled onto the grid by
+# straight-line interpolation.  (The average used to add up points by their index: when the jitter correction made
 # a frame one point longer or shorter the whole history was thrown away, and points at the same
 # index were not at the same x anyway.)
 proc average::updateAverage {plotDataA plotDataB} {
@@ -100,8 +101,10 @@ proc average::averageChannel {ch plot enabled} {
 	if {$dx <= 0} {return $plot}
 	set xStart $display::xAxisStart
 	set xEnd $display::xAxisEnd
-	#Grid points: x0 + k*dx, k = 0..last, on the samples' positions, x0 the first one on the screen
-	set xb [lindex $plot 2]
+	#Grid points: x0 + k*dx, k = 0..last, one sample apart and anchored on the trigger point, which
+	#stays put on the screen; the samples themselves move by a fraction of a sample from frame to
+	#frame (the trace is aligned on the exact trigger crossing), so each frame is resampled
+	set xb [expr {($xEnd-$xStart)*$cursor::timeRatio + $xStart}]
 	set x0 [expr {$xb - floor(($xb-$xStart)/$dx + 1e-6)*$dx}]
 	set last [expr {int(floor(($xEnd-$x0)/$dx + 1e-6))}]
 	if {$last < 1} {return $plot}

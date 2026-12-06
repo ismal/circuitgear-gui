@@ -35,6 +35,9 @@ Oscilloscope
 -Cursors turned off in strip chart mode are also removed from the scope display
 -A hidden channel's ground marker no longer shifts its offset after a resize
 -Digital Average averages on a fixed time grid, so it no longer restarts at fast timebases
+-Triggered traces are aligned on the exact level crossing, to a fraction of a sample, so they no longer jitter sideways
+-Captures the hardware triggered on the wrong slope are aligned on the next right-slope edge instead of jumping half a period
+-Default trigger hysteresis 25/25 instead of 15/15: with 15 or less the CGM-101 fired on the wrong slope in most captures
 -FFT Set Max Scale rejects NaN, 0 and negative values with a message
 
 Offset calibration

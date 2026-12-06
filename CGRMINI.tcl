@@ -41,10 +41,13 @@ namespace eval vertical {
 set firstMiniLoad [expr {![info exists ::cgrMiniLoaded]}]
 set ::cgrMiniLoaded 1
 
+#Hysteresis in half A/D steps either side of the trigger level.  Measured on a CGM-101 (1 kHz sine,
+#250 kS/s): with 15 15 or less the hardware fired on the wrong slope in about 70% of the captures,
+#with 20 20 to 60 60 never; 25 leaves some margin.
 namespace eval trigger {
 	if {$::firstMiniLoad} {
-		set triggerHigh 15
-		set triggerLow 15
+		set triggerHigh 25
+		set triggerLow 25
 	}
 }
 

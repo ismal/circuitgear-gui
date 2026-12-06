@@ -80,8 +80,10 @@ Valid first characters: `* + - A B C D E F H M N O P Q R S T W X a c d e i o q r
 
 | Cmd | Arguments | What it does | Sent by the GUI |
 |---|---|---|---|
-| `T` | level, 0–4095 | Trigger level, in half ADC steps: `N = Noffset − Vtrigger/(Step/2)` (manual 13.2). The firmware combines it with the `H` band and writes the result to DAC channel 1, the comparators' reference. | `trigger.tcl` (`sendCommand "T $triggerSteps"`) |
-| `H` | low high | Trigger hysteresis: the distance of the lower and upper threshold from the trigger level, in half ADC steps. Not in the manual. | `trigger.tcl` (`trigger::updateHysteresis`) |
+| `T` | level, 0–4095 | Trigger level, in half ADC steps: `N = Noffset − Vtrigger/(Step/2)` (manual 13.2). The firmware combines it with the `H` band into the two comparator references, DACB channels 0 and 1 (see below). | `trigger.tcl` (`sendCommand "T $triggerSteps"`) |
+| `H` | low high | Trigger hysteresis: the distance of the lower and upper threshold from the trigger level, in half ADC steps. Not in the manual. The GUI default for the Mini was 15 15; values this small make the trigger fire on the wrong slope (see Known problems). | `trigger.tcl` (`trigger::updateHysteresis`), `main.tcl` at connect |
+
+**How the trigger works** (handler `0x1EB2` for `T` and the one after it for `H`; comparator interrupts `0x0F6C`–`0x1092`). Two comparators of ACA (AC0 and AC1, large hysteresis) watch the trigger channel, each against its own DAC reference: `T + high` and `T − low`, swapped by `+`/`-`. `c` enables AC0's interrupt: the *arm* comparator. When the signal passes the first threshold, the arm interrupt switches AC0 off, clears both comparator flags and enables AC1's interrupt. When the signal then passes the other threshold, the *fire* interrupt sets the trigger byte to 2 and starts TCC0, which counts 512 more samples.
 | `+` / `-` | – | Trigger on the rising / falling edge | `trigger.tcl` |
 | `S` / `s` | – | Trigger source channel A / B | `trigger.tcl` |
 | `Q` / `q` | – | External / internal trigger | `trigger.tcl` |
@@ -236,6 +238,21 @@ The stuck state appears about one auto-trigger timeout after the `B` command: ab
 The likely route: the auto-trigger check (`0x209E`) calls the forced-trigger routine (`0x2024`) while no capture is armed (trigger byte 0, set by `B`). That routine starts TCC0 with its interrupt off. It is not yet clear how `B` restarts the auto-trigger timing, because the code has no direct write to its flag (`0x281E`) or to TCC1.
 
 **Possible firmware fix:** clear TCC0's overflow flag in `c` before switching its interrupt on. That is 6 bytes at `0x0902` replaced by a call to 12 new bytes. Not applied: it would need a firmware upgrade of the device.
+
+**With a narrow hysteresis band the trigger fires on the wrong slope.** Measured on a CGM-101, 1 kHz sine of about 3 V peak to peak on channel A, 250 kHz sample rate, level at the middle of the signal, rising edge, 40 captures per setting:
+
+| `H` | Fired on the rising edge | Fired on the falling edge |
+|---|---|---|
+| 5 5 | 10 of 30 | 20 of 30 |
+| 10 10 | 10 | 30 |
+| 15 15 (the GUI default up to 2.16) | 13 and 9 | 27 and 31 |
+| 20 20, 25 25, 30 30, 60 60 | all | none |
+
+All these captures have trigger byte 2. In the wrong-slope captures the trace crosses the level *falling* a few samples before the trigger point. The rising-edge captures cross it rising a few samples after it, at 1 MHz to 25.6 kHz sample rates as well. The step between 15 and 20 is sharp, so this is not noise. The positions fit a trigger that fires at the *arm* threshold, at the moment of arming. The cause is not proven. Likely: with the two references closer together than the comparators' own hysteresis, or with the switching glitch of AC0 being turned off on the shared input pin, AC1 gives a falling edge right after the arm interrupt has cleared its flag. Sending `B` before each `c` makes no difference.
+
+In the GUI the trace then jumps sideways by half a period on most captures. GUI 2.16+ uses `H 25 25` as the Mini's default, and aligns each capture on the first crossing in the trigger direction (`display::triggerCrossing`), so the trace stays still even with a narrow band.
+
+**Where the edge lands.** On a triggered capture the level crossing comes *after* the trigger point, by about 1–10 samples for the signals the GUI test used and by 20–30 samples for a slow edge (1 kHz sine at 250 kHz). A larger `H` moves it closer.
 
 ## Comparison with the manual
 
