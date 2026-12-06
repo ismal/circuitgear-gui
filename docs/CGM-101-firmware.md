@@ -272,7 +272,27 @@ In the GUI the trace then jumps sideways by half a period on most captures. GUI 
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Level (dB) | 0 | −0.1 | −0.9 | −1.9 | −3.0 | −4.2 | −5.4 | −6.6 | −7.7 | −8.8 | −9.5 |
 
-This is the generator and the scope input together. The 200 kHz in the specifications is this −3 dB point. The hardware still measures above it, and the network analyzer divides channel B by channel A, so the roll-off cancels there. GUI 2.16+ lets the analyzer sweep a CGM-101 up to 450 kHz (half of 1 MS/s, with a margin). Measured with A and B on the same signal: 0.00–0.07 dB at every point. The phase falls in a straight line to −10° at 445 kHz: a constant time difference of about 63 ns between the two channels.
+This is the generator and the scope input together. The 200 kHz in the specifications is this −3 dB point. The hardware still measures above it, and the network analyzer divides channel B by channel A, so the roll-off cancels there. GUI 2.16+ lets the analyzer sweep a CGM-101 up to 450 kHz (half of 1 MS/s, with a margin). Measured with A and B on the same signal: 0.00–0.07 dB at every point. The phase falls in a straight line, because channel B arrives later than channel A (below).
+
+## Channel B delay (measured)
+
+Channel B's signal reaches the A/D converter later than channel A's. The phase of B − A is therefore −360·f·delay: −10° at 445 kHz with both channels on the low range. The delay depends on each channel's range (`P A`/`P a`, `P B`/`P b`). The measurements were made with both inputs on the generator, sine, 1 MS/s, Hann-windowed DFT, 6 captures per point:
+
+| A range | B range | Triggered (byte 2) | Forced (byte 3) |
+|---|---|---|---|
+| high | high | 95–102 ns | 90–97 ns |
+| low | low | 64–66 ns | 59–61 ns |
+| high | low | 190–197 ns | 186–194 ns |
+| low | high | −25 to −33 ns | −31 to −38 ns |
+
+- The ranges add up: the low range delays A by about 128 ns and B by about 96 ns, compared with the high range.
+- It is a fixed time, not a fraction of a sample: the same at codes 1 and 2, and within the noise at slower rates.
+- The same AC or DC coupled, and from 35 to 420 counts of signal amplitude.
+- Triggered captures read about 5 ns more than forced ones, for every combination of ranges.
+- The spread over 100–450 kHz is a few ns (up to ±0.6° at 450 kHz).
+- From 10 Hz to 1 kHz, AC coupling adds less than 0.1° between the channels.
+
+GUI 2.16+ adds 360·f·delay to every network analyzer phase on a CGM-101 (`net::miniChannelDelay`, `net::channelDelay`). It uses the triggered value for the two channels' ranges, 5 ns less for a forced capture. It can be turned off in the phase plot's right-click menu. A through sweep (both channels on the generator) then reads −0.05° to +0.16° from 20 to 420 kHz, against −0.4° to −9.6° before. The values are from one unit; another may differ by some ns.
 
 ## Comparison with the manual
 

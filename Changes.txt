@@ -43,6 +43,9 @@ Oscilloscope
 
 Above 200 kHz (CGM-101)
 -The network analyzer sweeps up to 450 kHz (was 200 kHz); points up to 200 kHz are measured exactly as before
+-The network analyzer phase is corrected for channel B's delay behind channel A (30-190 ns, depending on the
+ ranges): a through connection read -5 deg at 200 kHz and up to 31 deg off at 450 kHz, now within 0.2 deg.
+ Can be turned off in the phase plot's right-click menu
 -The generator frequency can be typed in up to 1 MHz; the slider still ends at 200 kHz unless its maximum is changed
 -The response falls above 200 kHz (-3 dB at 200 kHz, -7.7 dB at 400 kHz); the scope shows signals above 500 kHz aliased
 -FFT Set Max Scale rejects NaN, 0 and negative values with a message

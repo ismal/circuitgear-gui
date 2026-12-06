@@ -31,6 +31,18 @@ set endFrequency 200E3
 #Highest end frequency on a CGM-101 (the SIG-101 stays at 200 kHz).  The sweep samples at 1 MS/s
 #above 5 kHz, so the limit stays below 500 kHz (half the sample rate).
 set miniMaxFrequency 450E3
+#CGM-101: channel B's signal reaches the A/D converter later than channel A's, by an amount that
+#depends on the range of each channel (the low range, P a / P b, adds about 128 ns on A and 96 ns on B).
+#It is a fixed time delay: the same at every sample rate and signal amplitude, AC or DC coupled, within
+#a few ns from 100 to 450 kHz.  Uncorrected it adds -360*f*delay to the phase: -5 deg at 200 kHz
+#(low/low), and at 450 kHz -16 deg (high/high) or -31 deg (A high, B low).
+#Key: range of A then of B, H = high (P A, P B, vertical index above 4), L = low (P a, P b).  In seconds,
+#for triggered captures (trigger byte 2, as the analyzer takes them); in forced ones (byte 3, no trigger)
+#the delay is about 5 ns shorter.  Measured on one unit; another one may differ by some ns.
+set miniChannelDelay {HH 97E-9 LL 65E-9 HL 193E-9 LH -31E-9}
+set miniForcedDelayChange -5E-9
+#Add 360*f*delay to each measured phase (phase plot popup menu; net::channelDelay)
+set correctChannelDelay 1
 #set startValuePow -1
 set startValuePow [expr {log10($startFrequency)}]
 set endValuePow [expr {log10($endFrequency)}]
@@ -244,6 +256,21 @@ proc net::dbg {msg} {
 # messages then (they are printed for every point)
 proc net::sweepQuiet {} {
 	return [expr {[info exists net::analyzeEnable] && $net::analyzeEnable && !$net::verbose}]
+}
+
+# net::channelDelay
+#
+# Delay of channel B behind channel A in seconds for the ranges the channels are on now and the
+# trigger byte of the capture (net::miniChannelDelay).  0 on other devices or when the correction is
+# turned off.
+proc net::channelDelay {} {
+	if {($::deviceType ne "mini") || !$net::correctChannelDelay} {return 0.0}
+	set key [expr {($vertical::verticalIndexA > 4) ? "H" : "L"}][expr {($vertical::verticalIndexB > 4) ? "H" : "L"}]
+	set delay [dict get $net::miniChannelDelay $key]
+	if {[info exists scope::triggerState] && ($scope::triggerState == 3)} {
+		set delay [expr {$delay + $net::miniForcedDelayChange}]
+	}
+	return $delay
 }
 
 proc net::toggleOpMode {} {
@@ -964,7 +991,11 @@ proc net::buildNetalyzer {} {
 		-variable net::phaseOffset	\
 		-value 0	\
 		-command {net::yScale phase}
-	
+	.net.graphs.phase.popup add separator
+	.net.graphs.phase.popup add checkbutton	\
+		-label "Correct Channel B Delay (CGM-101, next sweep)"	\
+		-variable net::correctChannelDelay
+
 	if {$::osType == "Darwin"} {
 		bind .net.graphs.phase <Button-2> {+tk_popup .net.graphs.phase.popup %X %Y}
 	} else {
@@ -2233,8 +2264,10 @@ proc net::processFreqPoint {} {
 	# set degB [lindex $ampPhaseB 1]
 
 
-	#Calculate the overall phase response
-	set phase [expr {$degB-$degA}]
+	#Calculate the overall phase response, without the delay of channel B behind channel A
+	set delay [net::channelDelay]
+	set phase [expr {$degB-$degA+360.0*$freq*$delay}]
+	net::dbg "NET:   B-A [format %.3f [expr {$degB-$degA}]] deg, channel delay [format %.0f [expr {$delay*1E9}]] ns corrected"
 	if {$phase > $net::phaseOffset} {
 		set phase [expr {-360 + $phase} ]
 	} elseif { $phase < [expr {$net::phaseOffset-360}]} {
