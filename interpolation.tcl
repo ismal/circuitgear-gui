@@ -21,97 +21,121 @@
 #Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301
 #USA
 
-
-#THIS IS EXPERIMENTAL - IF YOU ARE READING THIS, YOU ARE VERY BRAVE
+#Sin(x)/x interpolation of the scope traces (View -> Sin(x)/x Interpolation, ::interpEnable).
+#
+#Without it the trace is a straight line from sample to sample: a 300 kHz sine at 1 MS/s, 3.3
+#samples per period, is drawn as a zigzag.  The CGM-101's input is -3 dB at 200 kHz and -9.5 dB at
+#480 kHz, so almost everything that reaches the A/D converter is below half the sample rate.
+#Such a signal is completely fixed by its samples, and the curve between them follows from the
+#sampling theorem: the sum of sin(x)/x pulses centred on the samples.  The sum is cut to 16 samples
+#on each side, with a Lanczos window, and each set of weights is scaled to add up to 1 (a constant
+#stays exact).  Error for a sine, in % of its amplitude: 0.05 up to 0.2 of the sample rate, 0.14
+#up to 0.4, 2.3 at 0.45 (straight lines: 19, 69 and 84).  Content above half the sample rate (a sharp edge sampled slowly, or harmonics above
+#500 kHz) can't be recovered: it shows as ripple next to the edge.  This is why it can be turned off.
+#
+#Used by display::plotData, only for the samples on the screen and only when they are more than
+#2 pixels apart (closer than that there is nothing to fill in).
 
 namespace eval interpolation {
-
+	#Samples used on each side of an interpolated point
+	variable taps 16
+	#Weights per upsampling factor L: kernels(L) is a list of L rows (point at sample n + p/L,
+	#p = 0..L-1), each with the 2*taps weights for samples n-taps+1 .. n+taps
+	variable kernels
 }
 
-set pi [expr acos(-1.0)]
+#Used by FFT.tcl and netalyzer.tcl
+set pi [expr {acos(-1.0)}]
 
-set M 100
-set fc 0.1
+# interpolation::weight
+#
+# Lanczos-windowed sin(x)/x weight of a sample at distance x (in samples) from the point
+proc interpolation::weight {x} {
+	variable taps
+	if {abs($x) < 1e-12} {return 1.0}
+	if {abs($x) >= $taps} {return 0.0}
+	set px [expr {$::pi*$x}]
+	return [expr {sin($px)/$px * sin($px/$taps)/($px/$taps)}]
+}
 
-#Create the filter kernel
-set kernel {}
-set sum 0
-for {set i 0} {$i <= $M} {incr i} {
-	if {$i == [expr {$M/2}]} {
-		set h [expr {2*$pi*$fc*(0.54-0.46*cos(2*$pi*$i/$M)+0.08*cos(4*$pi*$i/$M))}]
-	} else {
-		set h [expr {sin(2*$pi*$fc*($i-$M/2.0))/($i-$M/2.0)*(0.54-0.46*cos(2*$pi*$i/$M)+0.08*cos(4*$pi*$i/$M))}]
+# interpolation::weights
+#
+# The 2*taps weights for a point at fraction f (0 <= f < 1) after a sample, scaled to add up to 1
+proc interpolation::weights {f} {
+	variable taps
+	set row {}
+	set sum 0.0
+	for {set k [expr {1-$taps}]} {$k <= $taps} {incr k} {
+		set w [interpolation::weight [expr {$f-$k}]]
+		lappend row $w
+		set sum [expr {$sum+$w}]
 	}
-	lappend kernel $h
-	set sum [expr {$sum+$h}]
-}
-for {set i 0} {$i <= $M} {incr i} {
-	set kernel [lreplace $kernel $i $i [expr {[lindex $kernel $i]/$sum}]]
+	return [lmap w $row {expr {$w/$sum}}]
 }
 
-#set fid [open kernel.csv w]
-#foreach k $kernel {
-#	puts $fid $k
-#}
-#close $fid
-
-proc interpolation::sincInterpolation {sampledData} {
-	
-	#Zero pad the data
-	set padded {}
-	for {set i 0} {$i < [expr [llength $sampledData]]} {incr i} {
-		lappend padded [lindex $sampledData $i]
-		lappend padded 1023
-		lappend padded 1023
-		lappend padded 1023
-		lappend padded 1023
+# interpolation::kernel
+#
+# Weights for the L points per sample (cached)
+proc interpolation::kernel {L} {
+	variable kernels
+	if {![info exists kernels($L)]} {
+		set rows {}
+		for {set p 0} {$p < $L} {incr p} {lappend rows [interpolation::weights [expr {double($p)/$L}]]}
+		set kernels($L) $rows
 	}
-	
-	#Filter the interpolated data	
-	for {set i $::M} {$i < [llength $padded]} {incr i} {
-		set Y 0
-		for {set j 0} {$j <= $::M} {incr j} {
-			set X [lindex $padded [expr {$i-$j}]]
-			set H [lindex $::kernel $j]
-			set Y [expr {$Y + $X * $H}]
+	return $kernels($L)
+}
+
+# interpolation::valueAt
+#
+# Interpolated value of the list values at sample position t (fractional).  Samples beyond the ends
+# of the list are taken equal to the first or last one.
+proc interpolation::valueAt {values t {row ""}} {
+	variable taps
+	set n [expr {int(floor($t))}]
+	if {$row eq ""} {set row [interpolation::weights [expr {$t-$n}]]}
+	set last [expr {[llength $values]-1}]
+	set y 0.0
+	set i [expr {$n-$taps+1}]
+	foreach w $row {
+		set j [expr {$i < 0 ? 0 : ($i > $last ? $last : $i)}]
+		set y [expr {$y + $w*[lindex $values $j]}]
+		incr i
+	}
+	return $y
+}
+
+# interpolation::points
+#
+# Sample positions and interpolated values from tFrom to tTo (fractional sample positions, within
+# the list): both ends, and every 1/L of a sample in between.  Returns {positions valueLists}, one
+# value list per list in valueLists (the channels share the positions and the weights).
+proc interpolation::points {valueLists tFrom tTo L} {
+	set rows [interpolation::kernel $L]
+	set ts [list $tFrom]
+	set out {}
+	foreach values $valueLists {lappend out [list [interpolation::valueAt $values $tFrom]]}
+	set j [expr {int(floor($tFrom*$L))+1}]
+	while {1} {
+		set t [expr {double($j)/$L}]
+		if {$t >= $tTo - 1e-9} break
+		#Tcl's integer division rounds down, also below 0
+		set row [lindex $rows [expr {$j - ($j/$L)*$L}]]
+		lappend ts $t
+		set k 0
+		foreach values $valueLists {
+			lset out $k end+1 [interpolation::valueAt $values $t $row]
+			incr k
 		}
-		set padded [lreplace $padded $i $i $Y]
+		incr j
 	}
-	
-	return $padded
-	
-}
-
-proc interpolation::interpolate {sampledData} {
-
-	set interp {}
-	for {set i 1} {$i < [expr [llength $sampledData]-2]} {incr i} {
-		
-		set y0 [lindex $sampledData [expr {$i-1}]]
-		set y1 [lindex $sampledData [expr {$i}]]
-		set y2 [lindex $sampledData [expr {$i+1}]]
-		set y3 [lindex $sampledData [expr {$i+2}]]
-		
-		lappend interp $y1
-		lappend interp [interpolation::cubic 0.2 $y0 $y1 $y2 $y3]
-		lappend interp [interpolation::cubic 0.4 $y0 $y1 $y2 $y3]
-		lappend interp [interpolation::cubic 0.6 $y0 $y1 $y2 $y3]
-		lappend interp [interpolation::cubic 0.8 $y0 $y1 $y2 $y3]
+	if {$tTo > $tFrom} {
+		lappend ts $tTo
+		set k 0
+		foreach values $valueLists {
+			lset out $k end+1 [interpolation::valueAt $values $tTo]
+			incr k
+		}
 	}
-	
-	return $interp
-	
+	return [list $ts $out]
 }
-
-proc interpolation::cubic {mu y0 y1 y2 y3} {
-	
-	set mu2 [expr {$mu*$mu}]
-	
-	set a0 [expr {$y3-$y2-$y0+$y1}]
-	set a1 [expr {$y0-$y1-$a0}]
-	set a2 [expr {$y2-$y0}]
-	set a3 $y1
-	
-	return [expr {$a0*$mu*$mu2 + $a1*$mu2 + $a2*$mu + $a3}]
-}
-

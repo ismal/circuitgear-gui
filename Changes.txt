@@ -39,6 +39,9 @@ Oscilloscope
 -Captures the hardware triggered on the wrong slope are aligned on the next right-slope edge instead of jumping half a period
 -Default trigger hysteresis 25/25 instead of 15/15: with 15 or less the CGM-101 fired on the wrong slope in most captures
 -The trigger hysteresis cursors stop at 20 on the CGM-101, below which it fires on the wrong slope
+-View -> Sin(x)/x Interpolation draws the curve the samples define instead of straight lines between
+ them, when the samples are more than 2 pixels apart.  A 300 kHz sine at 1 MS/s: 20% off a sine
+ without, 1.8% with.  It replaces the old experimental cubic interpolation, which was hidden.
 -The CGM-101's stuck trigger (after Manual Trigger, or a rate change left idle) is detected and undone without unplugging; the stale capture it sends is not shown
 
 Above 200 kHz (CGM-101)

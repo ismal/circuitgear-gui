@@ -548,16 +548,8 @@ proc display::plotData {} {
 	#(display::sampleMapping), in samples of the capture
 	set display::lastTriggerSample $triggerSample
 
-	#Decide if we need to interpolate the data
 	set samplePeriod [timebase::getSamplingPeriod]
-	if {($samplePeriod < 100E-6) && $::interpEnable} {
-		#5 points per sample, starting at sample 1: sample t is interpolated point 5*(t-1)
-		set dataA [interpolation::interpolate $dataA]
-		set dataB [interpolation::interpolate $dataB]
-		set samplePeriod [expr {$samplePeriod/5.0}]
-		set triggerSample [expr {5.0*($triggerSample-1)}]
-	}
-	
+
 	#Create lists for screen points
 	set plotDataA {}
 	set plotDataB {}
@@ -582,7 +574,32 @@ proc display::plotData {} {
 	
 	#If the timebase changes during plotting exit gracefully
 	if {($firstSample<0)||($lastSample>[llength $dataA])} {return}
-	
+
+	#Sin(x)/x interpolation (View menu, interpolation.tcl): points about 2 pixels apart between the
+	#samples on the screen, when the samples are further apart than that
+	set dxSample [expr {$timebase::sampleIncrement*$samplePeriod/$pixelTime}]
+	set interpolated 0
+	if {$::interpEnable && ($dxSample > 2.0) && ([llength $screenA] > 1) && ([llength $screenA] == [llength $screenB])} {
+		set xTrigger [expr {($display::xAxisEnd-$display::xAxisStart)*$cursor::timeRatio+$display::xAxisStart}]
+		#Sample positions at the left and right border, kept within the capture
+		set tFrom [expr {max(0.0, $triggerSample+($display::xAxisStart-$xTrigger)/$dxSample)}]
+		set tTo [expr {min([llength $screenA]-1.0, $triggerSample+($display::xAxisEnd-$xTrigger)/$dxSample)}]
+		if {$tTo > $tFrom} {
+			set L [expr {min(16, int(ceil($dxSample/2.0)))}]
+			lassign [interpolation::points [list $screenA $screenB] $tFrom $tTo $L] ts values
+			lassign $values valuesA valuesB
+			foreach t $ts vA $valuesA vB $valuesB {
+				set x [expr {$xTrigger+($t-$triggerSample)*$dxSample}]
+				lappend plotDataA $x [expr {$displayHeight/2.0+$display::yAxisStart-$displayHeight*($vA/$boxA)}]
+				lappend plotDataB $x [expr {$displayHeight/2.0+$display::yAxisStart-$displayHeight*($vB/$boxB)}]
+			}
+			set interpolated 1
+		}
+	}
+
+	#Straight lines from sample to sample
+	if {!$interpolated} {
+
 	#Calculate the index of the sample that should appear immediately to the right of the left border
 	set leftBorderSample [expr {round(floor($triggerSample-($display::xAxisEnd-$display::xAxisStart)*$cursor::timeRatio*$pixelTime/($timebase::sampleIncrement*$samplePeriod)))}]
 		
@@ -661,7 +678,9 @@ proc display::plotData {} {
 		lappend plotDataB $display::xAxisEnd
 		lappend plotDataB $yf
 	}
-	
+
+	}
+
 	#Display Persistence Service
 	persist::updatePersist $plotDataA $plotDataB
 	
@@ -690,6 +709,18 @@ proc display::plotData {} {
 	#Display average service and draw the traces on the screen
 	average::updateAverage $plotDataA $plotDataB
 
+}
+
+# display::interpolationChanged
+#
+# View -> Sin(x)/x Interpolation: draw the current capture again (a stopped Single-Shot capture
+# would otherwise keep the old trace) and restart the average, whose grid follows the point spacing
+proc display::interpolationChanged {} {
+	set average::averageStale 1
+	if {($display::displayMode ne "strip") && ($::opMode eq "CircuitGear") && ($timebase::timebaseMode eq "normal")
+			&& ([llength [lindex $scope::scopeData 0]] > 1)} {
+		catch {display::plotData}
+	}
 }
 
 # display::sampleMapping

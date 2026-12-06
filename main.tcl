@@ -926,12 +926,13 @@ if {$osType == "windows"} {
 	-command display::toggleXYMode
 #Cursors
 cursor::addCursorMenu
-#Interpolation
-#.menubar.scopeView.viewMenu add separator
-#.menubar.scopeView.viewMenu add check	\
-#	-label "Interpolation"	\
-#	-variable interpEnable
+#Sin(x)/x interpolation of the traces (interpolation.tcl); off at start
 set ::interpEnable 0
+.menubar.scopeView.viewMenu add separator
+.menubar.scopeView.viewMenu add check	\
+	-label "Sin(x)/x Interpolation"	\
+	-variable ::interpEnable	\
+	-command display::interpolationChanged
 
 #Tools Menu
 menubutton .menubar.tools	\
