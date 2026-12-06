@@ -164,7 +164,7 @@ offset  size   contents
 
 | Value | Meaning | Seen on the device |
 |---|---|---|
-| 1 | No trigger information: the capture was not started by a trigger event | Every capture at 5120 Hz and 512 Hz (codes `6`–`C`); every capture after an `M` command (see Known problems) |
+| 1 | No trigger information: the capture was not started by a trigger event | Every capture from code `8` (10.24 kHz) down, seen at codes `8`, `9` and `C`. Codes `6` and `7` (51.2 and 25.6 kHz) give 2 like the fast rates. Also every capture in the stuck state (see Known problems). |
 | 2 | Triggered: a comparator saw the trigger edge. The GUI shows "Triggered" only for 2. | Level inside the signal: the waveform lands at the same sample position in every capture |
 | 3 | Forced trigger: the auto-trigger timeout (`a`) expired, or `M` was sent | Level outside the signal with auto trigger on; the capture after `M` |
 
@@ -246,7 +246,7 @@ The route (a full decode of the image confirms it):
 
 **GUI 2.16+ recovers by itself** (`scope::unstickTrigger` in `scope.tcl`). At the fast rates (codes `0`–`5`) a capture with trigger byte 1 can only come from this state, and its samples are the previous capture's. The GUI throws it away and sends `r`, `T 4095` and `c`. It throws away that capture's immediate stale reply, sends `c` again, then the user's level and `R`/`r`. The next reply is a good capture. If byte 1 keeps coming, it stops recovering after 3 times in 10 s. Tested in the GUI, 4 of 4 in Auto and Normal mode, with no stale capture drawn. Without a signal, `R` with the level out of reach also gives a good capture (byte 3).
 
-**Firmware fix (built, not flashed):** `Firmware/Mini/Device1-trigfix.hex` clears TCC0's overflow flag in `c` before switching its interrupt on. Nothing in the firmware clears that flag (`0x080C`) otherwise, and only the fast rates start TCC0 without its interrupt.
+**Firmware fix, flashed and tested:** `Firmware/Mini/Device1-trigfix.hex` clears TCC0's overflow flag in `c` before switching its interrupt on. Nothing in the firmware clears that flag (`0x080C`) otherwise, and only the fast rates start TCC0 without its interrupt.
 - `0x0902`: `ldi r24,3` / `sts 0x0806,r24` (6 bytes) becomes `call 0x258A` / `nop`.
 - `0x258A` (free flash after the program): `ldi r24,1` / `sts 0x080C,r24` / `ldi r24,3` / `sts 0x0806,r24` / `ret`.
 - Exactly these 20 bytes differ from `Device1.hex`. CRC by the `firmware.tcl` method: `265C88`, against `02965F` for the original.
@@ -259,6 +259,15 @@ The tested device's EEPROM holds `02965F` at 1021–1023, so it runs `Device1.he
 - The GUI erases and writes the application section, reads it back to verify, and compares the device's CRC with the file's. Only then does it store the new CRC.
 - The bootloader is not in the file, and *probably* stays active while the CRC is invalid. The GUI then sees `*CGM101BOOT` and can program it without `*`.
 - A full EEPROM backup of the tested device is in `CGM101-EEPROM-backup-2026-12-06.txt`.
+
+**Flashed on the tested device** with `tools/flash-firmware.tcl`, which runs the GUI's upgrade on a chosen file. Pass `Firmware/Mini/Device1.hex` to go back.
+- Afterwards the device still answers `V1.2.1`.
+- EEPROM 1021–1023 holds `265C88`. The other 2045 bytes equal the backup, so the calibration is untouched.
+
+Tests on the patched firmware, 1 kHz sine on channel A, `H 25 25`:
+- **The sure route:** `a 62500`, `R`, `B3`, 2.6 s idle, then `c`. 0 of 10 stuck; every capture was triggered (byte 2) in 45–75 ms. The old firmware gave byte 1 in 4 of 4.
+- **The `M` route:** level out of reach, `B3`, `c`, `M`, then the real level. The `M` capture comes back with byte 3, and the captures after it with byte 2. 0 of 5 stuck.
+- **Each rate, `1`–`8`:** codes `1`–`7` gave byte 2 and `8` gave byte 1, as with the old firmware. Forced captures at codes `1` and `3` gave byte 3. The signal amplitude was the same in every capture.
 
 **With a narrow hysteresis band the trigger fires on the wrong slope.** Measured on a CGM-101, 1 kHz sine of about 3 V peak to peak on channel A, 250 kHz sample rate, level at the middle of the signal, rising edge, 40 captures per setting:
 

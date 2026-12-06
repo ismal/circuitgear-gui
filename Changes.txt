@@ -50,6 +50,11 @@ Above 200 kHz (CGM-101)
 -The response falls above 200 kHz (-3 dB at 200 kHz, -7.7 dB at 400 kHz); the scope shows signals above 500 kHz aliased
 -FFT Set Max Scale rejects NaN, 0 and negative values with a message
 
+CGM-101 firmware (optional)
+-Firmware/Mini/Device1-trigfix.hex: V1.2.1 with the stuck trigger fixed (20 bytes changed); tested on one device
+-tools/flash-firmware.tcl flashes a chosen firmware file with the GUI's own upgrade code
+ (Help -> Firmware Upgrade refuses a device that already reports V1.2.1)
+
 Offset calibration
 -Auto-Calibrate can be cancelled, stops when no capture arrives, and restores the previous offsets when cancelled
 -The calibration window can be closed during a save without an error
