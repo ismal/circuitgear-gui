@@ -57,6 +57,7 @@ To use the device:
 | `FFT.tcl`, `average.tcl`, `thd.tcl`, `math.tcl`, `automeasure.tcl` | Analysis and measurements |
 | `port.cfg`, `bode.cfg`, `color.cfg` | Settings the program saves (serial port, analyzer, colours) |
 | `Changes.txt` | Version history |
+| [`docs/CGM-101-firmware.md`](docs/CGM-101-firmware.md) | How the CGM-101 firmware works: chip, hardware use, every command and the reply formats |
 
 ## Licence
 
