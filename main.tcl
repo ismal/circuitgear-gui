@@ -499,7 +499,8 @@ proc saveSettings {} {
 	puts $fileId $vertical::scopeProbeA
 	puts $fileId $vertical::scopeProbeB
 	
-	#Save VNA settings
+	#Save VNA settings (from bode.cfg if the network analyzer hasn't been opened yet)
+	net::loadSweepSettingsOnce
 	puts $fileId $net::startValuePow
 	puts $fileId $net::startFrequency
 	
@@ -569,8 +570,9 @@ proc loadSettings {} {
 			-icon warning
 		return
 	}
-	#The sweep settings now come from this file, not from bode.cfg when the network analyzer is first opened
-	set ::net::sweepSettingsLoaded 1
+	#The sweep settings now come from this file, not from bode.cfg when the network analyzer is first
+	#opened.  bode.cfg is read first, for a maximum amplitude of 0 (see below).
+	net::loadSweepSettingsOnce
 
 	#Restore vertical settings
 	set vertical::verticalIndexA [lindex $settings 0]
@@ -692,7 +694,11 @@ proc loadSettings {} {
 	set net::frequencyLogStep [lindex $settings 33]
 	set net::frequencyLinStep [lindex $settings 34]
 	
-	set net::maxAmplitude [lindex $settings 35]
+	#0 % only came from saving before the analyzer had been opened, and makes every sweep refuse to
+	#start: keep the current value then
+	if {[lindex $settings 35] > 0} {
+		set net::maxAmplitude [lindex $settings 35]
+	}
 	#The sliders follow the frequencies (the stored slider positions could disagree with them)
 	set net::startValuePow [expr {log10($net::startFrequency)}]
 	set net::endValuePow [expr {log10($net::endFrequency)}]

@@ -319,6 +319,12 @@ proc net::toggleOpMode {} {
 	destroy .netCursor
 
 	if {($::opMode == "Netalyzer") || ($::opMode == "Impedance")} {
+		#A sweep sets AC coupling, its own ranges and sample rates and a 0 V trigger level; remember
+		#the scope's settings to put them back when returning to the oscilloscope
+		if {$previousMode eq "CircuitGear"} {
+			set ::net::scopeSettingsBefore [list $vertical::couplingA $vertical::couplingB \
+				$vertical::verticalIndexA $vertical::verticalIndexB $timebase::timebaseIndex $trigger::triggerVoltage]
+		}
 		#Go away, scope
 		grid forget .scope
 		wm withdraw .wave
@@ -338,10 +344,7 @@ proc net::toggleOpMode {} {
 		#Load the saved sweep settings (bode.cfg) the first time only.  Reading them on every entry
 		#threw away settings changed since (without a sweep) and settings from File > Load Settings;
 		#the current values are still written to bode.cfg on every START.
-		if {![info exists ::net::sweepSettingsLoaded]} {
-			set ::net::sweepSettingsLoaded 1
-			net::readSweepParameterSettings
-		}
+		net::loadSweepSettingsOnce
 
 		net::buildNetalyzer
 		net::buildRefButtons
@@ -436,17 +439,42 @@ proc net::toggleOpMode {} {
 		if {$previousMode in {Netalyzer Impedance}} {
 			wave::resendGenerator
 		}
+		#The scope's coupling, ranges, timebase and trigger level from before the network analyzer
+		#(a sweep left both channels AC coupled on its own ranges, at the sample rate of its last
+		#point, triggering at 0 V)
+		set restoreTrigger ""
+		if {($previousMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
+			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex restoreTrigger
+			unset ::net::scopeSettingsBefore
+			set vertical::verticalIndexA $indexA
+			vertical::adjustVertical .scope.verticalA A same
+			set vertical::verticalIndexB $indexB
+			vertical::adjustVertical .scope.verticalB B same
+			set vertical::couplingA $couplingA
+			vertical::updateCoupling .scope.verticalA A
+			set vertical::couplingB $couplingB
+			vertical::updateCoupling .scope.verticalB B
+			#Sent by timebase::adjustTimebase below
+			set timebase::newTimebaseIndex $timebaseIndex
+		}
 
 		#Find the "Clear plots command in the view menu and remove it"
 		#set temp [.menubar.view.viewmenu index "Clear Bode Plots"]
 		#.menubar.view.viewmenu delete $temp
 		set trigger::triggerMode "Auto"
 		trigger::selectTriggerMode
-		
+
 		grid .scope -row 2 -column 0 -columnspan 2
-		
+
 		vertical::updateVertical
 		timebase::adjustTimebase update
+
+		#After the timebase: the trigger level depends on the offsets of the sample rate
+		if {$restoreTrigger ne ""} {
+			set trigger::triggerVoltage $restoreTrigger
+			cursor::reDrawTriggerCursor
+			trigger::updateTriggerLevel
+		}
 
 		destroy .menubar.netView
 		grid .menubar.scopeView -row 0 -column 1
@@ -4784,6 +4812,18 @@ proc net::cfgNumberIn {value min max {openMin 0}} {
 	if {![string is double -strict $value] || !($value == $value)} {return 0}
 	if {$openMin ? !($value > $min) : !($value >= $min)} {return 0}
 	return [expr {$value <= $max}]
+}
+
+# net::loadSweepSettingsOnce
+#
+# Reads bode.cfg the first time the sweep settings are needed: on entering the network analyzer,
+# and in Save/Load Settings.  Before, Save Settings before the analyzer had been opened wrote the
+# built-in defaults (maximum amplitude 0 %), and loading that file made every sweep refuse to start.
+proc net::loadSweepSettingsOnce {} {
+	if {![info exists ::net::sweepSettingsLoaded]} {
+		set ::net::sweepSettingsLoaded 1
+		net::readSweepParameterSettings
+	}
 }
 
 proc net::readSweepParameterSettings {} {

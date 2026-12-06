@@ -73,6 +73,8 @@ Network analyzer
 -Sweep fixes: capture timing, measured frequency checks, short captures at low frequencies marked as questionable
 -Over range on the 25 V scale lowers the generator amplitude instead of retrying
 -bode.cfg values are checked; Load Settings sweep values are kept when the analyzer is first opened
+-Save Settings before the analyzer had been opened saved a maximum amplitude of 0 %, so after loading
+ that file every sweep refused to start; it now saves the bode.cfg values, and a stored 0 % is ignored
 -Axis, gain range and -NdB input accept only valid numbers
 -CSV reference import checks every line and reads files with decimal commas (semicolon separated)
 -Export writes only complete points and warns when there is no sweep data
@@ -84,6 +86,8 @@ Settings and generator
 -Zero Offset sets the offset slider to 0 V, so saved settings no longer bring the old offset back
 -Save/Load Settings remember the pulse output frequency (also a typed one) and its slider min/max
 -The generator waveform, frequency and amplitude are restored after a network analyzer sweep
+-Returning to the oscilloscope after a sweep restores the scope's coupling (it stayed AC), volts/div,
+ timebase (it stayed at the sweep's last sample rate) and trigger level (it stayed at 0 V)
 -Returning to the oscilloscope after a sweep no longer freezes the program for 10 s or more
 -The Oscilloscope button in oscilloscope mode no longer resets the trigger to Auto
 -Waveform buttons are disabled during an upload

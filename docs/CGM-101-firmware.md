@@ -340,16 +340,21 @@ Not in the manual at all:
 - `e`/`E` (EEPROM read/write) and `*` (bootloader)
 - the `Error: …` replies
 
-## Commands the GUI sends that this firmware does not know
+## Commands in the GUI that this firmware does not know
 
-| Command | Used for | Effect on a CGM-101 |
+The GUI contains commands for the other models that this firmware has no handler for. None of them is sent to a CGM-101:
+
+| Command | Used for | Why a CGM-101 never gets it |
 |---|---|---|
-| `V`, `J`, `G`, `Y`, `f`, `k`, `!`, `U`, `u` | Other models' features | Not sent to a CGM-101 |
-| `p` (`trigger.tcl:469`) | Pulse count | No handler in this firmware. Not checked whether the GUI sends it to a CGM-101. |
-| `WM`, `WV`, `WY`, `WZ`, `Wz` | Tone burst and waveform trigger (added in GUI 2.15) | Reply `Error: Unknown command:`. The feature does nothing. |
-| `WS0` / `WS1` as waveform trigger source | Waveform trigger source | This firmware reads `WS` as the pulse-output prescaler, so it may change the pulse output instead |
+| `V`, `J`, `d`, `f`, `G`, `Y` | USB voltage, trigger-out pulse width, digital input polling, trigger state, PWM frequency and duty (CGR-201, Signature) | Sent only when `deviceType` is `mk2` or `sig` (`main.tcl`, `scope.tcl`, `digio.tcl`) |
+| `k`, `!` | CGR-201 capture stop and calibration | Only in `CGRMK2.tcl` and the CGR-201 branch of `usbSerial.tcl` |
+| `U`, `u` | Signature offset sampling rate | Only in `SIG101.tcl`, which is only loaded for a Signature |
+| `WM`, `WV`, `WY`, `WZ`, `Wz`, and `WS0` / `WS1` as waveform trigger source | Tone burst and waveform trigger (added in GUI 2.15, `waveform.tcl:986`–`1172`) | Called from `main.tcl` inside `if {$::deviceType == "mk2"}`, and from the tone-burst controls at the end of `CGRMK2.tcl`, which is only loaded for a CGR-201 |
+| `p` (`trigger.tcl:469`) | Trigger pulse count | `trigger::setPulseWidth` is never called |
 
-The last two rows were not tested on a device.
+The `WS`, `WP` and `WD` that a CGM-101 does get come from the pulse output (`digio.tcl:472`), which is what this firmware reads them as.
+
+Runtime check (2026-12-07, GUI 2.16 on the CGM-101 with V1.2.1-trigfix): every command the GUI sent was logged while it went through connect, all waveform buttons (Noise included), the generator sliders, digital outputs, pulse output, all trigger modes, slopes, sources and Manual Trigger, the vertical ranges, coupling and probe, the whole timebase range including scan and strip chart, Save/Load Settings, a network analyzer sweep and a reconnect. That was 47 different commands. All have a handler in this firmware, and no `Error:` reply came back. A deliberately sent `WZ` did get `Error: Unknown command: Z`, so the check would have caught one. The only oddity is the two empty lines sent at connect (`usbSerial.tcl:586`, `591`).
 
 ## Method
 
