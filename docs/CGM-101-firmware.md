@@ -66,23 +66,23 @@ Valid first characters: `* + - A B C D E F H M N O P Q R S T W X a c d e i o q r
 | Cmd | Arguments | What it does | Sent by the GUI |
 |---|---|---|---|
 | `c` | – | Starts one capture: sets the sample timer, starts DMA on both channels and arms the trigger. When the capture is complete the firmware sends the `D` reply. A new `c` replaces a capture in progress. | `scope.tcl`, for every capture |
-| `B` | rate code, e.g. `BC` | Sample rate: ADC clock prescaler and sample timer. Codes `0`–`9` and `A`–`J`: 2 MHz down to 0.5 Hz (table in `CGRMINI.tcl`, `timebase::getSamplingRate`). | `timebase.tcl` |
+| `B` | rate code, e.g. `BC` | Sample rate: ADC clock prescaler and sample timer. `0`–`5`: 2 MHz to 62.5 kHz. `6`–`C`: 2 MHz sampling, reduced to 51.2 kHz – 512 Hz ("subsampling" in the manual). `D`–`J`: strip chart, 20 ms to 2 s per sample. Exact rates are in `CGRMINI.tcl`, `timebase::getSamplingRate`. | `timebase.tcl` |
 | `P` | `a`, `A`, `b` or `B` | Input attenuator of channel A or B: lower case = off (sensitive ranges), upper case = on | `vertical.tcl` |
 | `D` | `A` or `B` | DC coupling for that channel | `vertical.tcl` |
 | `A` | `A` or `B` | AC coupling for that channel | `vertical.tcl` |
-| `o` | `A` or `B`, number | Channel offset (ground marker shift). Channel A is written to DACB, channel B to DACA. | `vertical.tcl`, offset calibration |
+| `o` | `A` or `B`, number 0–4095 | Channel offset (ground marker shift): `N = 2047 − Voffset/(Step/2)`. `Step` is the ADC step: 0.025 V on the high range, 0.002481 V on the low range (manual 13.2). Channel A is written to DACB, channel B to DACA. | `vertical.tcl`, offset calibration |
 
 ### Trigger
 
 | Cmd | Arguments | What it does | Sent by the GUI |
 |---|---|---|---|
-| `H` | low high | Trigger level: written to DAC channel 1, the comparators' reference | `trigger.tcl` |
+| `T` | level, 0–4095 | Trigger level, in half ADC steps: `N = Noffset − Vtrigger/(Step/2)` (manual 13.2). The firmware combines it with the `H` band and writes the result to DAC channel 1, the comparators' reference. | `trigger.tcl` (`sendCommand "T $triggerSteps"`) |
+| `H` | low high | Trigger hysteresis: the distance of the lower and upper threshold from the trigger level, in half ADC steps. Not in the manual. | `trigger.tcl` (`trigger::updateHysteresis`) |
 | `+` / `-` | – | Trigger on the rising / falling edge | `trigger.tcl` |
 | `S` / `s` | – | Trigger source channel A / B | `trigger.tcl` |
 | `Q` / `q` | – | External / internal trigger | `trigger.tcl` |
 | `R` / `r` | – | Auto trigger on / off | `trigger.tcl` |
 | `a` | count | Auto-trigger timeout, in 32 µs steps (the GUI sends 1000–62500) | `trigger.tcl` |
-| `T` | steps | Trigger position: how much of the capture comes before the trigger point | `trigger.tcl` |
 | `M` | – | Trigger now (manual trigger) | `trigger.tcl` |
 
 ### Strip chart
@@ -107,12 +107,12 @@ The firmware forwards these over SPI to the generator chip. The meanings come fr
 
 | Cmd | What it does | Sent by the GUI |
 |---|---|---|
-| `WW n` | Waveform: 0 sine, 1 square, 2 triangle, 3 a fourth built-in shape, 4 stored custom, 5 noise | `waveform.tcl` |
+| `WW n` | Waveform: 0 sine, 1 square, 2 triangle, 3 sawtooth, 4 stored custom, 5 noise | `waveform.tcl` |
 | `WR` | Applies the selection and reads back the waveform table. Reply: `W` + 256 bytes. | `waveform.tcl` |
-| `WF b2 b1 b0` or `WF b3 b2 b1 b0` | Frequency, as a DDS phase step of 3 or 4 bytes, most significant byte first | `waveform.tcl` |
-| `WA n` | Amplitude | `waveform.tcl` |
-| `WO n` | DC offset | `waveform.tcl` |
-| `WC i v` | Sets sample `i` of a custom waveform to `v` | `waveform.tcl` |
+| `WF b2 b1 b0` or `WF b3 b2 b1 b0` | Frequency, as a DDS phase value of 3 or 4 bytes, most significant byte first. One count is 0.2119 Hz (manual). | `waveform.tcl` |
+| `WA n` | Amplitude: n/4095 × 100 % | `waveform.tcl` |
+| `WO n` | DC offset, 0–4095: `n = 4095 × (3 − Voffset)/6`, i.e. −3 V to +3 V | `waveform.tcl` |
+| `WC i v` | Sets sample `i` (0–255) of the 256-sample custom waveform to the 8-bit value `v` | `waveform.tcl` |
 | `Wc` | Applies the custom waveform | `waveform.tcl` |
 | `WX` | Saves the custom waveform in the generator chip | `waveform.tcl` (Save Custom) |
 | `WS n`, `WP n`, `WD n` | Pulse output: clock prescaler, period, duty cycle in clock counts | `digio.tcl` |
@@ -184,6 +184,31 @@ offset  size  contents
 
 **Where:** handler `0x0B84`.
 
+## Comparison with the manual
+
+`CGM101-manual.pdf`, section 13.2 "CircuitGear Mini ASCII Command Set" (pages 30–35), lists most of these commands. This firmware and the GUI agree with the manual on:
+- `i`, `C`, `X`, `o`, `B`, `D`, `A`, `P`, `R`, `r`, `a`, `M`, `T`, `+`, `-`, `S`, `s`, `Q`, `q`, `O`, `N`, `d`
+- `WF`, `WA`, `WO`, `WW` 0–4, `WC`, `Wc`, `WX`
+- the `D` and `S` record layouts (2-byte samples, high byte first)
+
+The differences:
+
+| Item | Manual | Firmware and GUI |
+|---|---|---|
+| Trigger byte in the `D` reply | `0x01` = triggered, `0x00` = auto trigger | 2 = triggered, 3 = forced (auto or `M`), 1 = not triggered; the GUI shows "Triggered" only for 2. The manual probably describes older firmware. |
+| `F` | Returns one sample, or `s` | Returns **every** waiting sample as consecutive `S` records, or `s` |
+| `WR` reply | `R` `W` + 256 bytes = 258 bytes | `W` + 256 bytes = 257 bytes. The `R` goes to the generator chip, not the PC. The GUI waits for 257. |
+| `WF` example | `WF0 8 111` for 1 kHz, and weights 4096/256/1 | Typos: 4719 = 0·65536 + 18·256 + 111, so the command is `WF0 18 111`, and the top byte's weight is 65536 |
+| `B` code `H` | 5000 ms/sample | Typo: 500 ms (the GUI uses 2 Hz) |
+| Spaces | `o[A\|B]nnnn`, `aYYYY`, `TXXXX` written without a space | The GUI sends a space (`o A 2047`, `T 2100`). The firmware skips spaces, so both forms work. |
+| Line end | Newline `0x0A`. Section 13.1 also writes `<cr>`. | The firmware ends a command at `0x0A`. |
+
+Not in the manual at all:
+- `H` (trigger hysteresis)
+- `WW5` (noise), and `WS`/`WP`/`WD` (pulse output)
+- `e`/`E` (EEPROM read/write) and `*` (bootloader)
+- the `Error: …` replies
+
 ## Commands the GUI sends that this firmware does not know
 
 | Command | Used for | Effect on a CGM-101 |
@@ -200,6 +225,7 @@ The last two rows were not tested on a device.
 1. Decoded the Intel HEX file into a binary image and listed its text strings.
 2. Disassembled it with a small purpose-written AVR disassembler: the interrupt vector table, the command jump table at `0x232` and each command handler.
 3. Named the registers with the ATxmega A1 I/O map.
-4. Matched each command and reply with the GUI code that sends or parses it (`CGRMINI.tcl`, `scope.tcl`, `trigger.tcl`, `vertical.tcl`, `waveform.tcl`, `digio.tcl`, `timebase.tcl`, `main.tcl`).
+4. Compared with the command list in `CGM101-manual.pdf`, section 13.2.
+5. Matched each command and reply with the GUI code that sends or parses it (`CGRMINI.tcl`, `scope.tcl`, `trigger.tcl`, `vertical.tcl`, `waveform.tcl`, `digio.tcl`, `timebase.tcl`, `main.tcl`).
 
 The vector numbers were matched to peripherals by their handlers' register use, not from a datasheet table.
