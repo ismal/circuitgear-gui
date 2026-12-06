@@ -70,7 +70,7 @@ Valid first characters: `* + - A B C D E F H M N O P Q R S T W X a c d e i o q r
 | Cmd | Arguments | What it does | Sent by the GUI |
 |---|---|---|---|
 | `c` | – | Starts one capture: sets the sample timer, starts DMA on both channels and arms the trigger. When the capture is complete the firmware sends the `D` reply. A new `c` replaces a capture in progress. | `scope.tcl`, for every capture |
-| `B` | rate code, e.g. `BC` | Sample rate: ADC clock prescaler and sample timer. `0`–`5`: 2 MHz to 62.5 kHz. `6`–`C`: 2 MHz sampling, reduced to 51.2 kHz – 512 Hz ("subsampling" in the manual). `D`–`J`: strip chart, 20 ms to 2 s per sample. Exact rates are in `CGRMINI.tcl`, `timebase::getSamplingRate`. | `timebase.tcl` |
+| `B` | rate code, e.g. `BC` | Sample rate: ADC clock prescaler and sample timer. `0`–`5`: ADC prescaler ÷16 to ÷512, nominally 2 MHz to 62.5 kHz. `6`–`C`: 2 MHz sampling, reduced to 51.2 kHz – 512 Hz ("subsampling" in the manual). `D`–`J`: strip chart, 20 ms to 2 s per sample. Exact rates are in `CGRMINI.tcl`, `timebase::getSamplingRate`. **`B0` is not usable:** measured against a known signal, it samples unevenly, at about 1.94 MS/s before the trigger point and 1.86 MS/s after it, and the trigger never fires. The GUI never uses it; 1 MS/s (`B1`) is the fastest real rate. | `timebase.tcl` |
 | `P` | `a`, `A`, `b` or `B` | Input attenuator of channel A or B: lower case = off (sensitive ranges), upper case = on | `vertical.tcl` |
 | `D` | `A` or `B` | DC coupling for that channel | `vertical.tcl` |
 | `A` | `A` or `B` | AC coupling for that channel | `vertical.tcl` |
@@ -115,7 +115,7 @@ The firmware forwards these over SPI to the generator chip. The meanings come fr
 |---|---|---|
 | `WW n` | Waveform: 0 sine, 1 square, 2 triangle, 3 sawtooth, 4 stored custom, 5 noise | `waveform.tcl` |
 | `WR` | Applies the selection and reads back the waveform table. Reply: `W` + 256 bytes. | `waveform.tcl` |
-| `WF b2 b1 b0` or `WF b3 b2 b1 b0` | Frequency, as a DDS phase value of 3 or 4 bytes, most significant byte first. One count is 0.2119 Hz (manual). | `waveform.tcl` |
+| `WF b2 b1 b0` or `WF b3 b2 b1 b0` | Frequency, as a DDS phase value of 3 or 4 bytes, most significant byte first. One count is 0.2119 Hz (manual); on the tested device it is about 3.7% more, which the frequency calibration stored in the EEPROM (0.966 at address 512) corrects to within 0.2%. | `waveform.tcl` |
 | `WA n` | Amplitude: n/4095 × 100 % | `waveform.tcl` |
 | `WO n` | DC offset, 0–4095: `n = 4095 × (3 − Voffset)/6`, i.e. −3 V to +3 V | `waveform.tcl` |
 | `WC i v` | Sets sample `i` (0–255) of the 256-sample custom waveform to the 8-bit value `v` | `waveform.tcl` |
@@ -235,7 +235,12 @@ In the GUI, this is the **Manual Trigger** button.
 
 The stuck state appears about one auto-trigger timeout after the `B` command: about 32 ms with `a 1000`, and about 80–100 ms with `a 3000`.
 
-The likely route: the auto-trigger check (`0x209E`) calls the forced-trigger routine (`0x2024`) while no capture is armed (trigger byte 0, set by `B`). That routine starts TCC0 with its interrupt off. It is not yet clear how `B` restarts the auto-trigger timing, because the code has no direct write to its flag (`0x281E`) or to TCC1.
+The route (a full decode of the image confirms it):
+- `B`, `C` and `c` all call a reset routine (`0x074E`). It stops the DMA and TCC0 and sets the trigger byte to 0.
+- The auto-trigger check (`0x209E`) calls the forced-trigger routine (`0x2024`) whenever the trigger byte is below 2, so the idle state 0 counts too.
+- That routine starts TCC0 without its interrupt, so TCC0 overflows silently.
+
+`B` does not restart the auto-trigger timer: only `R` and `c` do. The timer was still running in the trials above, most likely because the test script's second `R` reached the device late. A non-blocking Tcl serial write waits for the event loop. The GUI always sends `c` straight after `B`, but quitting the GUI right after a `B` leaves the device stuck.
 
 **Possible firmware fix:** clear TCC0's overflow flag in `c` before switching its interrupt on. That is 6 bytes at `0x0902` replaced by a call to 12 new bytes. Not applied: it would need a firmware upgrade of the device.
 
@@ -253,6 +258,17 @@ All these captures have trigger byte 2. In the wrong-slope captures the trace cr
 In the GUI the trace then jumps sideways by half a period on most captures. GUI 2.16+ uses `H 25 25` as the Mini's default, and aligns each capture on the first crossing in the trigger direction (`display::triggerCrossing`), so the trace stays still even with a narrow band.
 
 **Where the edge lands.** On a triggered capture the level crossing comes *after* the trigger point, by about 1–10 samples for the signals the GUI test used and by 20–30 samples for a slow edge (1 kHz sine at 250 kHz). A larger `H` moves it closer.
+
+## Clock and bandwidth (measured)
+
+- **Clock:** the auto-trigger timeout (`a` × 32 µs, from the main clock) is 1.6% short against the PC clock, so the main clock, and with it every sample rate, is about 1.6% fast.
+- **Bandwidth:** generator output into channels A and B, sine, 1 MS/s, amplitude from an FFT:
+
+| Frequency | 10 k | 50 k | 100 k | 150 k | 200 k | 250 k | 300 k | 350 k | 400 k | 450 k | 480 k |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Level (dB) | 0 | −0.1 | −0.9 | −1.9 | −3.0 | −4.2 | −5.4 | −6.6 | −7.7 | −8.8 | −9.5 |
+
+This is the generator and the scope input together. The 200 kHz in the specifications is this −3 dB point. The hardware still measures above it, and the network analyzer divides channel B by channel A, so the roll-off cancels there. GUI 2.16+ lets the analyzer sweep a CGM-101 up to 450 kHz (half of 1 MS/s, with a margin). Measured with A and B on the same signal: 0.00–0.07 dB at every point. The phase falls in a straight line to −10° at 445 kHz: a constant time difference of about 63 ns between the two channels.
 
 ## Comparison with the manual
 

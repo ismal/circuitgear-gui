@@ -38,6 +38,11 @@ Oscilloscope
 -Triggered traces are aligned on the exact level crossing, to a fraction of a sample, so they no longer jitter sideways
 -Captures the hardware triggered on the wrong slope are aligned on the next right-slope edge instead of jumping half a period
 -Default trigger hysteresis 25/25 instead of 15/15: with 15 or less the CGM-101 fired on the wrong slope in most captures
+
+Above 200 kHz (CGM-101)
+-The network analyzer sweeps up to 450 kHz (was 200 kHz); points up to 200 kHz are measured exactly as before
+-The generator frequency can be typed in up to 1 MHz; the slider still ends at 200 kHz unless its maximum is changed
+-The response falls above 200 kHz (-3 dB at 200 kHz, -7.7 dB at 400 kHz); the scope shows signals above 500 kHz aliased
 -FFT Set Max Scale rejects NaN, 0 and negative values with a message
 
 Offset calibration

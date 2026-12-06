@@ -710,7 +710,7 @@ proc settingsProblem {settings} {
 	set intIn {apply {{v min max} {expr {[string is integer -strict $v] && ($v >= $min) && ($v <= $max)}}}}
 	set maxVertical [expr {[llength $vertical::verticalValues]-1}]
 	set maxTimebase [expr {[llength $timebase::validTimebases]-1}]
-	set maxEnd [expr {(($::deviceType eq "mini") || ($::deviceType eq "sig")) ? 200000.0 : 1e9}]
+	set maxEnd [expr {(($::deviceType eq "mini") || ($::deviceType eq "sig")) ? [net::maxEndFrequency] : 1e9}]
 
 	#{line number (from 0), test, what it should be}
 	set checks [list \

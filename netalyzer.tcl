@@ -28,6 +28,9 @@ namespace eval net {
 set startFrequency 100
 #set endFrequency 200000
 set endFrequency 200E3
+#Highest end frequency on a CGM-101 (the SIG-101 stays at 200 kHz).  The sweep samples at 1 MS/s
+#above 5 kHz, so the limit stays below 500 kHz (half the sample rate).
+set miniMaxFrequency 450E3
 #set startValuePow -1
 set startValuePow [expr {log10($startFrequency)}]
 set endValuePow [expr {log10($endFrequency)}]
@@ -553,13 +556,9 @@ proc net::buildNetalyzer {} {
 	#Minimum frequency is 10^(-1)=0.1Hz
 	set logMin -1.0
 	
-	if {$::deviceType=="mk2"} {
-		#Maximum frequency is 10^7=10MHz
-		set logLimit 7.0
-	} else {
-		#Maximum frequency is 10^5.3=200kHz
-		set logLimit 5.301029996
-	}
+	#The slider positions are log10 of the frequency; up to the device's highest end frequency
+	#(10 MHz on the CGR-201, 450 kHz on the CGM-101, 200 kHz on the SIG-101)
+	set logLimit [expr {log10([net::maxEndFrequency])}]
 	
 	scale .net.controls.inputs.startFrequency	\
 		-length 200		\
@@ -2347,7 +2346,9 @@ proc net::processFreqPoint {} {
 proc net::adjustSampleRate {freq} {
 
 	if {($::deviceType=="mini")||($::deviceType=="sig")} {
-		if {$freq >= 5000} { 
+		#1 MS/s is the fastest usable rate, also above 200 kHz on the CGM-101: its 2 MS/s code (B0)
+		#samples unevenly, at about 1.94 MS/s before the trigger point and 1.86 MS/s after it
+		if {$freq >= 5000} {
 			#used to be 4030
 			#Sample rate = 1 MHz
 			#Sample time = 1024/1000000 = 1024 us
@@ -3683,7 +3684,7 @@ proc net::setStartFrequency {} {
 		tk_messageBox	\
 			-title "Invalid Frequency"	\
 			-default ok		\
-			-message "Frequency must be a number\nbetween 0.1 Hz and 200 kHz."	\
+			-message "Frequency must be a number\nbetween 0.1 Hz and [cursor::formatFrequency [net::maxEndFrequency] 1]."	\
 			-type ok			\
 			-icon warning
 	}
@@ -3691,15 +3692,21 @@ proc net::setStartFrequency {} {
 
 }
 
+# net::maxEndFrequency
+#
+# The highest sweep end frequency for the connected device
+proc net::maxEndFrequency {} {
+	switch -- $::deviceType {
+		mk2 {return 10E6}
+		mini {return $net::miniMaxFrequency}
+		default {return 200000.0}
+	}
+}
+
 proc net::setEndFrequency {} {
 
-	if {($::deviceType=="mini")||($::deviceType=="sig")} {
-		set freqMax 200000
-		set maxString "200kHz"
-	} else {
-		set freqMax 10E6
-		set maxString "10MHz"
-	}
+	set freqMax [net::maxEndFrequency]
+	set maxString [cursor::formatFrequency $freqMax 1]
 
 	#Dialog box for new frequency
 	set newFreq [Dialog_Prompt newFend "Set End Frequency:"]
@@ -4757,9 +4764,9 @@ proc net::readSweepParameterSettings {} {
 			set net::startValuePow [expr {log10($net::startFrequency)}]
 		}
 		if {([gets $fileId line] >= 0) && [string is double -strict $line] && ($line > 0)} {
-			#The CGM-101 and SIG-101 only measure up to 200 kHz
-			if {(($::deviceType=="mini")||($::deviceType=="sig")) && ($line > 200000)} {
-				set line 200000
+			#Not above what the device can measure (net::maxEndFrequency)
+			if {$line > [net::maxEndFrequency]} {
+				set line [net::maxEndFrequency]
 			}
 			set net::endFrequency $line
 			set net::endValuePow [expr {log10($net::endFrequency)}]

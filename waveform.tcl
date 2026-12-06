@@ -47,7 +47,11 @@ proc wave::initWave {} {
 	
 	if {($::deviceType=="mini")||($::deviceType=="sig")} {
 		set wave::minFrequencyLimit 0.2
-		set wave::maxFrequencyLimit 200000
+		#The CGM-101's generator works beyond 200 kHz, with a falling amplitude (generator and scope
+		#input together, measured at 1 MS/s: -3 dB at 200 kHz, -7.7 dB at 400 kHz, -8.8 dB at
+		#450 kHz).  The scope samples at most 1 MS/s, so it shows signals above 500 kHz aliased.
+		#The slider still ends at 200 kHz; a higher frequency or slider maximum can be typed in.
+		set wave::maxFrequencyLimit [expr {($::deviceType=="mini") ? 1000000 : 200000}]
 		set wave::minFrequency 0.2
 		set wave::maxFrequency 200000
 		set wave::ddsResolution 0.2119
