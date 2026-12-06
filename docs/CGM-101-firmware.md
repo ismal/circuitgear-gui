@@ -207,9 +207,35 @@ That capture still arrives normally, with trigger byte 3. Every later capture ha
 - `Q` then `q`
 - `C` then `X`
 
-Only unplugging the device restores triggering.
+In the GUI, this is the **Manual Trigger** button.
 
-In the GUI, this is the **Manual Trigger** button. The cause in the firmware has not been found.
+**How it stays stuck** (worked out from the code, confirmed on the device):
+1. TCC0 counts the 512 samples after the trigger point. Its overflow interrupt (`0x1094`) sends the capture.
+2. No code ever clears TCC0's interrupt flags (`0x080C`). So if TCC0 once overflows while its interrupt is switched off, the overflow flag stays set.
+3. The next `c` sets the trigger byte to 1 and switches the interrupt on (`0x0904`). The interrupt fires at once. It sends the *old* buffer contents with trigger byte 1, then switches the interrupt off again.
+4. `c` carries on and arms the trigger. When the real trigger comes, TCC0 overflows with its interrupt off, which sets the flag for the next `c`. The device stays in this loop.
+
+**How to get out of it without unplugging:**
+1. Switch auto trigger off (`r`) and move the level out of reach (`T 4095`).
+2. Send `c`: the old capture comes back at once, and the flag is cleared.
+3. Send `c` again: this capture now really waits for a trigger.
+4. Move the level into the signal. A normal triggered capture (byte 2) comes back, and triggering works again.
+
+**What starts it** (repeatable, 5 of 5 trials each, 250 kHz, `a 1000`):
+
+| Sequence | Result |
+|---|---|
+| Auto on, auto-trigger timer already expired, `B3`, 100 ms idle | stuck |
+| Auto off, `B3`, 100 ms idle | fine |
+| Auto on, `R` then `B3` at once (timer not yet expired), 100 ms idle | fine |
+| Auto on, timer expired, `B3`, then the next commands at once | fine |
+| Auto on, timer expired, `r` then `B3`, 100 ms idle | fine |
+
+The stuck state appears about one auto-trigger timeout after the `B` command: about 32 ms with `a 1000`, and about 80–100 ms with `a 3000`.
+
+The likely route: the auto-trigger check (`0x209E`) calls the forced-trigger routine (`0x2024`) while no capture is armed (trigger byte 0, set by `B`). That routine starts TCC0 with its interrupt off. It is not yet clear how `B` restarts the auto-trigger timing, because the code has no direct write to its flag (`0x281E`) or to TCC1.
+
+**Possible firmware fix:** clear TCC0's overflow flag in `c` before switching its interrupt on. That is 6 bytes at `0x0902` replaced by a call to 12 new bytes. Not applied: it would need a firmware upgrade of the device.
 
 ## Comparison with the manual
 
