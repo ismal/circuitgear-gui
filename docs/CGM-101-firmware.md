@@ -246,7 +246,19 @@ The route (a full decode of the image confirms it):
 
 **GUI 2.16+ recovers by itself** (`scope::unstickTrigger` in `scope.tcl`). At the fast rates (codes `0`–`5`) a capture with trigger byte 1 can only come from this state, and its samples are the previous capture's. The GUI throws it away and sends `r`, `T 4095` and `c`. It throws away that capture's immediate stale reply, sends `c` again, then the user's level and `R`/`r`. The next reply is a good capture. If byte 1 keeps coming, it stops recovering after 3 times in 10 s. Tested in the GUI, 4 of 4 in Auto and Normal mode, with no stale capture drawn. Without a signal, `R` with the level out of reach also gives a good capture (byte 3).
 
-**Possible firmware fix:** clear TCC0's overflow flag in `c` before switching its interrupt on. That is 6 bytes at `0x0902` replaced by a call to 12 new bytes. Not applied: it would need a firmware upgrade of the device.
+**Firmware fix (built, not flashed):** `Firmware/Mini/Device1-trigfix.hex` clears TCC0's overflow flag in `c` before switching its interrupt on. Nothing in the firmware clears that flag (`0x080C`) otherwise, and only the fast rates start TCC0 without its interrupt.
+- `0x0902`: `ldi r24,3` / `sts 0x0806,r24` (6 bytes) becomes `call 0x258A` / `nop`.
+- `0x258A` (free flash after the program): `ldi r24,1` / `sts 0x080C,r24` / `ldi r24,3` / `sts 0x0806,r24` / `ret`.
+- Exactly these 20 bytes differ from `Device1.hex`. CRC by the `firmware.tcl` method: `265C88`, against `02965F` for the original.
+
+The tested device's EEPROM holds `02965F` at 1021–1023, so it runs `Device1.hex` exactly.
+
+**Upgrade path, read from the code:**
+- `*` answers `B` `0x44 0x29 0x23`, waits for their sum `0x90`, and answers `b`.
+- It then writes `0xFF` to EEPROM 1021–1023 only, which invalidates the stored CRC, and resets the chip.
+- The GUI erases and writes the application section, reads it back to verify, and compares the device's CRC with the file's. Only then does it store the new CRC.
+- The bootloader is not in the file, and *probably* stays active while the CRC is invalid. The GUI then sees `*CGM101BOOT` and can program it without `*`.
+- A full EEPROM backup of the tested device is in `CGM101-EEPROM-backup-2026-12-06.txt`.
 
 **With a narrow hysteresis band the trigger fires on the wrong slope.** Measured on a CGM-101, 1 kHz sine of about 3 V peak to peak on channel A, 250 kHz sample rate, level at the middle of the signal, rising edge, 40 captures per setting:
 
