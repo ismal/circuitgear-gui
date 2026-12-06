@@ -1,0 +1,177 @@
+Version 2.16 (BOFFIN mod) - December 2026
+-----------------------------------------
+Tested on a CGM-101 only; CGR-201, Signature and firmware upgrade code were not reviewed.
+
+Connection and capture
+-Lost capture replies are detected by a watchdog and requested again, so the scope no longer stops
+-Reconnecting no longer erases a strip chart recording or restarts scan mode in the wrong state
+-Reconnecting re-sends the generator offset and frequency, digital outputs and pulse output
+-Both channels get their ground marker shift back after a reconnect in strip chart mode
+-Commands that save to the device (calibrations, offsets, custom waveform) warn when no device is connected
+-The update check no longer delays startup
+
+Strip chart and scan mode
+-Switching to scan mode no longer asks to overwrite (and empty) the strip chart stream file
+-Switching from strip chart to scan writes the samples not yet on disk, and asks before clearing an unsaved recording
+-The data table, stream file and export hold the input voltages, without the ground marker offset
+-The position marker sits on the trace (sign and probe setting fixed)
+-Slow sample periods no longer hide short spikes on the graph
+-Fixed errors with the scrollbar before 2 samples, the table scroll position and saving to a locked file
+-Manual scrolling unticks Auto Scroll / Auto Scale
+-Choosing Strip Chart again, Load Settings and the Oscilloscope button no longer stop or erase a recording
+-Network analyzer and offset calibration switch from strip chart / scan to normal mode, asking before clearing a recording
+-Start or Reset during a streamed recording asks before overwriting the file and starts a clean one
+-Scan mode samples are no longer added to the stream file when switching to strip chart
+-The zoom buttons ask before clearing a stopped recording, and do nothing at the shortest/longest sample period
+-The strip chart uses the custom background colour; its axis labels stay readable
+
+Oscilloscope
+-Setting changes no longer erase the traces (in Single-Shot they never came back); they are shown dashed instead
+-THD shows n/a when it can't be measured, and averages only the last 10 values at the cursor
+-RMS shows ? when it can't be measured instead of an old value
+-FFT linear scale limit takes the probe setting into account
+-The trigger mode box is read-only
+-Resizing the display redraws the traces (a Single-Shot capture or stopped strip chart used to vanish)
+-Cursors turned off in strip chart mode are also removed from the scope display
+-A hidden channel's ground marker no longer shifts its offset after a resize
+-Digital Average averages on a fixed time grid, so it no longer restarts at fast timebases
+-FFT Set Max Scale rejects NaN, 0 and negative values with a message
+
+Offset calibration
+-Auto-Calibrate can be cancelled, stops when no capture arrives, and restores the previous offsets when cancelled
+-The calibration window can be closed during a save without an error
+-The range boxes are read-only
+
+Network analyzer
+-Sweeps are 2-3x faster: no per-point console output (can be turned on: right-click on the gain plot,
+ "Sweep Details in Console"), the sample rate and coupling are only sent when they change, and the
+ generator amplitude goes straight to the needed level instead of 10% per capture
+-Points with fewer than 2 periods in the capture (1 Hz and below) are measured with a sine fit instead
+ of being marked red; only below 0.8 period they are still flagged
+-Opening the network analyzer without a connected device shows a message instead of a Tcl error
+-Sweep fixes: capture timing, measured frequency checks, short captures at low frequencies marked as questionable
+-Over range on the 25 V scale lowers the generator amplitude instead of retrying
+-bode.cfg values are checked; Load Settings sweep values are kept when the analyzer is first opened
+-Axis, gain range and -NdB input accept only valid numbers
+-CSV reference import checks every line and reads files with decimal commas (semicolon separated)
+-Export writes only complete points and warns when there is no sweep data
+-Old curves are removed when a new sweep stops after its first point
+
+Settings and generator
+-Load Settings checks every value first and refuses a bad file without changing anything
+-Save/Load Settings remember a custom waveform file (Load Custom, Noise)
+-Zero Offset sets the offset slider to 0 V, so saved settings no longer bring the old offset back
+-Save/Load Settings remember the pulse output frequency (also a typed one) and its slider min/max
+-The generator waveform, frequency and amplitude are restored after a network analyzer sweep
+-Returning to the oscilloscope after a sweep no longer freezes the program for 10 s or more
+-The Oscilloscope button in oscilloscope mode no longer resets the trigger to Auto
+-Waveform buttons are disabled during an upload
+-WaveMaker: fixed errors when reopened and when loading a file that is not a picture
+-stub.tcl works when the program is started from another folder
+
+Version 2.15
+--------------
+-Added waveform trigger and tone burst functions
+-Added waveform trigger and tone burst functions
+
+Version 2.14
+------------
+-Fixed a bug where the VNA would stop if the magnitude response was greater than 0dB
+-Fixed a bug where the VNA would report a failed analysis if the response was greater than 0dB
+-Fixed a bug where enabling the reference plots in the VNA would produce an error message
+-Added VNA settings to save/load settings
+
+Version 2.13
+--------------
+-Further enhancements to reduce phase-related glitching in the network analyzer
+
+Version 2.12
+--------------
+-Fixed a bug in timebase.tcl that would cause a crash on startup with a CGR-MINI
+-Updated SIG-101 firmware to eliminate triggering jitter causing phase noise in the network analyzer
+-Reduced the size of the hardware mode buttons so they take up less real estate
+-Changed the oscilloscope display in network analyzer mode so that it shows zoomed view of waveform
+-Fixed a bug where the network analyzer would not measure the input signal frequency properly and would produce noisy bode plots
+-Fixed a bug where the network analyzer would not always set the waveform amplitude before starting analysis
+-Removed experimental "Interpolation" entry from View menu
+-Removed the "Calibrate High/Low" scale buttons from the Mini/Sig Calibration window
+
+Version 2.11
+------------
+-Added support for signature analyzer input voltage measurements
+-Added hardware mode buttons to main GUI
+
+Version 2.10
+------------
+-Added automatic capacitance measurements in signature analyzer mode
+
+Version 2.9
+-----------
+-Added support for Signature Analyzer
+-Switching into network analysis or signature analysis now removes the waveform generator controls
+-Added frequency calibration for the waveform generator output
+-Added support for writing port.cfg in Windows 8+ (fixed "permission denied" bug)
+
+Version 2.8 - February 2016
+---------------------------
+-Added digital trace averaging contributed by Michael Goertz (Thanks Michael!)
+-Fixed a bug where the trigger level would invert on a CGR-201 if channel B was selected as the trigger source
+-Revamped network analyzer code to eliminate excessive looping.  Processing is now event based
+-Fixed bugs in network analyzer range switching caused by multiple scope acquisitions during a frequency point analysis
+
+Version 2.7 - January 2016
+--------------------------
+-Fixed a bug in the network analyzer that would prevent range switching
+-Fixed a bug in the network analyzer that would prevent automatic adjustment of the waveform amplitude
+
+Version 2.6 - October 2015
+--------------------------
+-Fixed a bug where the network analyzer cursor would display the wrong frequency if the end frequency was an exact power of 10
+-Fixed a bug in the network analyzer that would prevent setting the start frequency lower than 1Hz.
+-Fixed a bug that would cause the network analyzer to incorrectly scale plot lines in the x-axis
+-Fixed a bug that would limit the maximum start frequency in the network analyzer for the MKII
+-Fixed a bug where the dialog boxes for manually entering values in the waveform generator would have the wrong text
+-Changed the default file name for exported scope data waveforms from CGR101.csv to Export.csv
+-Fixed a bug where the digital I/O frequency dialog boxes would display the wrong text
+-Added an auto-scroll check button to the scope strip chart recorder data window
+-Limited the length of FFT analysis to 1024 samples (4096 is way too slow)
+-Fixed a bug where channel B would start up with a slight offset
+
+Version 2.5 - July 2015
+--------------------------
+-Improved CGR MKII firmware update features
+-Fixed a bug where COM1 would create an error when detecting devices
+-Fixed a bug where low ampltidues would confuse the VNA (VNA now starts on most sensitive preamp scale)
+
+Version 2.4 - May 2015
+--------------------------
+-Fixed a bug where the CGR-201 timebase could not go down to 50ns/div
+-Added the CGR-201 PDF manual
+-Fixed a bug where the CGR-201 network analyzer would not go up to 10MHz
+-Improved the network analyzer plotting so that ending on a power of ten no longer extends the plot display by an extra decade
+-Improved the check for update to compare software version numerically
+-Added option to check for update to go directly to the Syscomp website
+
+Version 2.3 - May 2015
+--------------------------
+-Added support for trigger frequency readout
+-Set default trigger out pulse width to 1ms
+
+Version 2.2 - April 2015
+--------------------------
+-Fixed waveform generator amplitude slider so that the output waveform does not clip
+-Fixed a bug in the MKII where the behavior of the offset slider was inverted
+-Added MKII support for network analyzer mode
+
+Version 2.1 - April 2015
+--------------------------
+-Added auto offset calibration for the MKII
+-Added auto vertical calibration for the MKII
+-Added auto shift calibration for hte MKII
+-Fixed a bug in the MKII where the USB voltage reading would confuse the strip chart recorder handler
+
+Version 2.0 - April 2015
+--------------------------
+-First revision of the unified CircuitGear GUI
+-All CGR-MINI features ported
+-First implementation of CGR-201 features
