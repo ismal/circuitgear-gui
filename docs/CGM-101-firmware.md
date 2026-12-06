@@ -2,7 +2,7 @@
 
 This document describes what the CGM-101 (CircuitGear Mini) firmware in `Firmware/Mini/Device1.hex` does, and the command protocol the GUI uses to talk to it.
 
-It was worked out by disassembling the hex file offline and comparing it with the GUI source. No commands were sent to a device to produce it. Items marked *probably* are read from the code without a GUI call or a test that confirms them. The addresses given are byte addresses in the flash image.
+It was worked out by disassembling the hex file offline and comparing it with the GUI source. The trigger byte and the `M` problem were then checked on a CGM-101 with firmware V1.2.1. Only scope, trigger and generator commands were sent, never `E` or `*`. Items marked *probably* are read from the code without a GUI call or a test that confirms them. The addresses given are byte addresses in the flash image.
 
 ## Summary
 
@@ -56,6 +56,10 @@ The CGR-201 is different: its `Firmware/MK2/Device2.hex` (1.8 MB) is an FPGA ima
 - Commands with a channel use `A` or `B`, or a lower-case letter where noted.
 - A badly formed argument gives `Error: Incorrect use of command.`
 - An unknown first character gives `Error: Unknown command: ` followed by the character and a newline. The GUI gets this reply at connect, from the two empty lines it sends before `i`. It is harmless.
+
+**Serial port settings:** 230400 baud, 8 data bits, no parity, 1 stop bit, no handshaking, as in the GUI on Windows.
+
+**Writing your own program in Tcl on Windows:** run the event loop (`update` or `vwait`) between non-blocking writes. In a plain `tclsh` loop without it, only the first command arrived; every later one was lost. The GUI is not affected, because Tk runs the event loop.
 
 Valid first characters: `* + - A B C D E F H M N O P Q R S T W X a c d e i o q r s`
 
@@ -123,7 +127,7 @@ Any other second letter gives `Error: Unknown command: <letter>`.
 
 | Cmd | Arguments | What it does |
 |---|---|---|
-| `i` | – | Identification. Reply: `*Syscomp CircuitGear Mini V1.2.` followed by one character that the firmware asks from the generator chip over SPI, *probably* that chip's version. |
+| `i` | – | Identification. Reply on the tested device: `*Syscomp CircuitGear Mini V1.2.1` + `\n`. It is built from `*Syscomp CircuitGear Mini V1.2.` followed by one character that the firmware asks from the generator chip over SPI, *probably* that chip's version. |
 | `e` | address | Reads one EEPROM byte. Reply: `e` + 1 byte. The GUI reads the calibration values this way. |
 | `E` | address value | **Writes** one EEPROM byte: changes the stored calibration. |
 | `*` | – | Firmware upgrade: replies with a short handshake, writes a request flag into the EEPROM and resets the chip into its bootloader. **Writes to the chip.** |
@@ -154,13 +158,15 @@ offset  size   contents
                A high, A low, B high, B low   (pair 0 = oldest sample)
 ```
 
-**Trigger state:**
+**Trigger state** (checked on a CGM-101 with firmware V1.2.1, 1 kHz sine on channel A, 250 kHz sample rate):
 
-| Value | Meaning |
-|---|---|
-| 1 | No trigger: the capture ended without a trigger event (seen at slow sample rates) |
-| 2 | Triggered: a comparator saw the trigger edge. The GUI shows "Triggered" only for 2. |
-| 3 | Forced trigger: the auto-trigger timeout (`a`) expired, or `M` was sent |
+| Value | Meaning | Seen on the device |
+|---|---|---|
+| 1 | No trigger information: the capture was not started by a trigger event | Every capture at 5120 Hz and 512 Hz (codes `6`–`C`); every capture after an `M` command (see Known problems) |
+| 2 | Triggered: a comparator saw the trigger edge. The GUI shows "Triggered" only for 2. | Level inside the signal: the waveform lands at the same sample position in every capture |
+| 3 | Forced trigger: the auto-trigger timeout (`a`) expired, or `M` was sent | Level outside the signal with auto trigger on; the capture after `M` |
+
+With auto trigger off (`r`) and the level outside the signal, no reply comes until `M` is sent.
 
 **Samples:**
 - The firmware sends both 1024-sample ring buffers starting at the oldest sample. At the fast rates the start position comes from the DMA transfer counter; at the slow rates from the software write pointer.
@@ -183,6 +189,27 @@ offset  size  contents
 - The sample values are converted to volts in the same way as a capture.
 
 **Where:** handler `0x0B84`.
+
+## Known problems (seen on the device)
+
+**`M` leaves the trigger off until the device is unplugged.** This happened on a freshly powered CGM-101, firmware V1.2.1, in 3 of 3 attempts:
+1. `M` sent while a capture waits for a trigger (auto trigger off)
+2. `M` sent right after `c` (auto trigger on)
+
+That capture still arrives normally, with trigger byte 3. Every later capture has trigger byte 1 and is no longer started by the trigger level: with auto trigger off, captures come back immediately.
+
+**What does not cause it:** captures forced by the auto-trigger timeout, which run the same firmware routine, and the slow sample rates and strip chart.
+
+**What does not undo it** (each followed by the full trigger set-up again):
+- `B0`/`B6` then `B3`
+- another `M`
+- `r` then `R`
+- `Q` then `q`
+- `C` then `X`
+
+Only unplugging the device restores triggering.
+
+In the GUI, this is the **Manual Trigger** button. The cause in the firmware has not been found.
 
 ## Comparison with the manual
 
