@@ -294,7 +294,9 @@ Without a correction the trace would jump sideways by half a period on most capt
 
 **Where the edge lands.** On a triggered capture the level crossing comes *after* the trigger point, by about 1–10 samples for the signals the GUI test used and by 20–30 samples for a slow edge (1 kHz sine at 250 kHz). A larger `H` moves it closer.
 
-**A time slip in the capture before the trigger point (1 and 2 ms/div).** Measured 2026-12-07 with the generator's 870 Hz sine on A, Auto trigger: at 52 kS/s (1 ms/div) and 26 kS/s (2 ms/div) the samples after a point 30–60 samples before the trigger point (sample 512) are 0.85–0.9 sample periods later than the samples before it predict, in every capture; the point moves from capture to capture. On the screen this is invisible (under one sample), but it spreads the fundamental in a spectrum: about −39 dBc five bins either side, and about −50 dBc at the second harmonic, so distortion measured from such captures is wrong. At 63.6 kS/s (0.5 ms/div) no slip shows. Not investigated in the code yet.
+**A time slip in the capture before the trigger point (1 and 2 ms/div).** Measured 2026-12-07 with the generator's 870 Hz sine on A, Auto trigger: at 52 kS/s (1 ms/div) and 26 kS/s (2 ms/div) the samples after a point 30–60 samples before the trigger point (sample 512) are 0.85–0.9 sample periods later than the samples before it predict, in every capture; the point moves from capture to capture. On the screen this is invisible (under one sample), but it spreads the fundamental in a spectrum: about −39 dBc five bins either side, and about −50 dBc at the second harmonic, so distortion measured from such captures is wrong. At 63.6 kS/s (0.5 ms/div) no slip shows.
+
+The cause: at 1 ms/div and slower the samples are not taken by DMA but by the TCD0 interrupt (51118 S/s nominal = 32 MHz/626, and slower), which reads the free-running ADCs' latest results and stores one sample per tick, moving through states (`0x281F`). On the tick where the first 512 samples are complete (`0x12A0`, index 512), it only switches to state 2 and stores nothing, so one sample period is missing from the record from there on; a periodic signal triggers soon after, which puts the gap shortly before the trigger point. **Fixed in `Device1-boffin5.hex`** (one branch: that tick goes straight to the state-2 code, which stores the sample and arms): tested on the device, the samples stay within ±0.1 sample period of one sine across the whole record at 52 and 26 kS/s (the rest is the ADC's 4 µs conversion grid), H2 of the generator reads −66 to −70 dBc at 1 ms/div (−51 before), and the sidebands are gone.
 
 ## Patched firmware
 
@@ -308,6 +310,7 @@ Changes to the firmware are made as patches to the original `Device1.hex`, not b
 | `Device1-boffin2.hex` | `Device1-boffin2.patch` | trigfix + `g` + the wrong-slope trigger filter, experimental (396 bytes) | `8B3E1B` |
 | `Device1-boffin3.hex` | `Device1-boffin3.patch` | trigfix + `g` + switchable trigger experiments and diagnostics, all off at power-up | `99B9F9` |
 | `Device1-boffin4.hex` | `Device1-boffin4.patch` | boffin3 + comparator hysteresis switches and quiet arming, all off at power-up | `00827E` |
+| `Device1-boffin5.hex` | `Device1-boffin5.patch` | boffin4 + slow-rate capture keeps every sample (`slipfix`); `g` text moved to `0x2B00` | `A1049B` |
 
 All of them still answer `i` with `V1.2.1`. The GUI's version check compares that word (`firmware::checkFirmware`), so a different version would make the GUI offer the original file as an "upgrade". `g` tells them apart instead.
 

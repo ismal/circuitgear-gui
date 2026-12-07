@@ -119,6 +119,11 @@ CGM-101 firmware (optional)
  wrong-slope trigger on slow signals at small H (the comparators see more noise than the band);
  quiet arming only helps fast signals.  The GUI's realignment (display::triggerCrossing) stays
  the fix; the GUI does not use the switches
+-Firmware/Mini/Device1-boffin5.hex: boffin4 plus a fix for a missing sample at 1 ms/div and slower.
+ The sampling interrupt skipped storing one sample when the pretrigger half was complete, so the
+ record jumped by one sample period shortly before the trigger point: invisible on the screen, but
+ -39 dBc sidebands next to a sine in a spectrum and a wrong second harmonic.  Flashed and tested on
+ the device: no jump left at 52 and 26 kS/s ('g' feature word "slipfix")
 -The oscilloscope screen has a CRT look: dark green background, solid 10x10 graticule with
  centre lines and 1/5-division ticks, and a 4:3 plot area (the width follows the height)
 
