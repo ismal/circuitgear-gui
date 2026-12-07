@@ -26,6 +26,25 @@ The full list is in [Changes.txt](Changes.txt), under "Version 2.16". The main c
 - **Settings**
   - Load Settings checks the file before it changes anything.
   - The pulse output frequency and a custom waveform file are saved too.
+- **Distortion Analyzer** (new; Tools menu or the third Hardware Mode button)
+  - Measures harmonics and THD by averaging many captures, so the noise floor keeps dropping while the distortion stays.
+  - Can subtract the other channel to show only what a circuit adds.
+
+## Screenshots
+
+All taken on a CGM-101. The generator plays a 901 Hz sine into both channels.
+
+**Oscilloscope**
+
+![Oscilloscope](docs/screenshots/oscilloscope.png)
+
+**Network analyzer.** Both channels are on the generator, so the sweep is flat at 0 dB and 0°.
+
+![Network analyzer](docs/screenshots/network-analyzer.png)
+
+**Distortion Analyzer.** 256 captures at 0.2 V/div; the harmonics are the generator's own.
+
+![Distortion Analyzer](docs/screenshots/distortion-analyzer.png)
 
 ## Running it
 
@@ -55,12 +74,13 @@ To use the device:
 | `netalyzer.tcl` | Network analyzer (Bode plots) |
 | `waveform.tcl`, `wavemaker.tcl`, `digio.tcl` | Waveform generator, custom waveforms, digital I/O and pulse output |
 | `FFT.tcl`, `average.tcl`, `thd.tcl`, `math.tcl`, `automeasure.tcl` | Analysis and measurements |
+| `distortion.tcl`, `distortionGui.tcl` | Distortion Analyzer: the measurement and its window (`tools/test-distortion.tcl` tests the measurement offline) |
 | `port.cfg`, `bode.cfg`, `color.cfg` | Settings the program saves (serial port, analyzer, colours) |
 | `Changes.txt` | Version history |
 | [`docs/CGM-101-firmware.md`](docs/CGM-101-firmware.md) | How the CGM-101 firmware works: chip, hardware use, every command and the reply formats |
 
 ## Licence
 
-The Tcl sources are © 2014–2016 Syscomp Electronic Design. They are distributed under the GNU General Public License, version 2 or later (see the header of `main.tcl`).
+The Tcl sources are © 2014–2016 Syscomp Electronic Design. They are distributed under the GNU General Public License, version 2 or later (see the header of `main.tcl`). The full licence text is in [LICENSE](LICENSE). The changes in this repository are under the same licence.
 
 The packaged programs, manuals and firmware are Syscomp's own files and are kept here unchanged. For that reason this repository is private.

@@ -550,7 +550,12 @@ proc distgui::drawBars {rows} {
 		set lev [lindex $row 1]
 		if {$lev > $top} {set top [expr {min(0.0, 20*ceil($lev/20.0))}]}
 	}
-	set bottom [expr {$top-120}]
+	#The 11-bit A/D gets the noise of the average to about -96 dB after 64 captures and -108 dB
+	#after 1000, so -120 dB is the floor; go lower only when a noise line would fall below it
+	set bottom -120.0
+	foreach row $rows {
+		while {[lindex $row 2] < $bottom} {set bottom [expr {$bottom-20}]}
+	}
 	set ypos [list apply {{v top bottom y0 y1} {
 		set v [expr {max($bottom, min($top, $v))}]
 		expr {$y0 + ($top-$v)/($top-$bottom)*($y1-$y0)}
@@ -582,7 +587,8 @@ proc distgui::drawBars {rows} {
 		if {[distgui::resolved $lev $noise]} {
 			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #2f6fb0 -outline #2f6fb0
 		} else {
-			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -outline #9ab8d8
+			#not 6 dB above the noise of the average: pale, the level is an upper bound
+			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #cfdff0 -outline #9ab8d8
 		}
 		#noise of the average
 		$c create line [expr {$xc-$slot/2+1}] $yn [expr {$xc+$slot/2-1}] $yn -fill #d04040
@@ -591,8 +597,13 @@ proc distgui::drawBars {rows} {
 		}
 		incr i
 	}
-	$c create text [expr {$x1-4}] [expr {$y0+4}] -anchor ne -font TkSmallCaptionFont -fill #d04040	\
-		-text [expr {$distgui::reference ? "red: noise   grey: output incl. input" : "red: noise of the average"}]
+	set legend [list "blue: measured" #2f6fb0 "pale: within noise" #7fa3c8 "red: noise of the average" #d04040]
+	if {$distgui::reference} {lappend legend "grey: output incl. input" #808080}
+	set y [expr {$y0+4}]
+	foreach {text colour} $legend {
+		$c create text [expr {$x1-4}] $y -anchor ne -font TkSmallCaptionFont -fill $colour -text $text
+		incr y 12
+	}
 }
 
 # The averaged residual over one period (volts per phase bin), with the fundamental's shape dashed
@@ -608,7 +619,7 @@ proc distgui::drawResidual {res amp1} {
 	foreach deg {90 180 270} {
 		set x [expr {$x0 + $deg/360.0*($x1-$x0)}]
 		$c create line $x $y0 $x $y1 -fill #e4e4e4
-		$c create text $x [expr {$y1+9}] -text "$deg°" -font TkSmallCaptionFont
+		$c create text $x [expr {$y1+9}] -text "$deg\u00b0" -font TkSmallCaptionFont
 	}
 	if {![llength $res]} return
 	set peak [tcl::mathfunc::max {*}[lmap v $res {expr {abs($v)}}]]

@@ -250,6 +250,11 @@ Settings and generator
 -Hardware Mode panel: a Distortion Analyzer button next to Oscilloscope and Network Analyzer, with
  an animated harmonics icon and a tooltip.  It opens the same window; from the network analyzer it
  switches back to the oscilloscope first
+-Distortion Analyzer bar chart: a harmonic within the noise of the average is drawn pale instead
+ of as an empty outline, with a legend for blue, pale and red; the scale ends at -120 dB (lower
+ only when the noise of the average is below it).  The residual's degree signs showed as "Â°"
+-README: screenshots of the oscilloscope, network analyzer and Distortion Analyzer
+ (docs/screenshots); LICENSE holds the GPL version 2 text the sources refer to
 -distortion.tcl: a distortion analyser engine after DiAna's method.  Per
  capture it finds the frequency (level crossings, then the peak of the windowed fundamental to
  about 4e-8), measures harmonics 2-23 at exact multiples in two passes (the second removes the
