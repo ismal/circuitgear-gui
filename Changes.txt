@@ -158,6 +158,9 @@ CGM-101 firmware (optional)
  mix both ways in that capture (ticked: it never fired; unticked: it could fire unarmed)
 -The oscilloscope screen has a CRT look: dark green background, solid 10x10 graticule with
  centre lines and 1/5-division ticks, and a 4:3 plot area (the width follows the height)
+-The graticule (border, division lines, centre lines and ticks) is painted once into one image
+ instead of about 270 line items, which Tk redrew under every new trace: 2.2 ms -> 0.6 ms per
+ capture in a 537x404 display, more in a larger one
 -Infinite persistence no longer hides the graticule after a grid or colour change
 -XY mode uses the same pixels per division on both axes, so equal V/div draws a circle as a
  circle in the 4:3 plot area (channel A at +-5 divisions spans 3/4 of the width)
@@ -233,6 +236,29 @@ Settings and generator
  at 27 Hz with a 20 kHz band it showed -50 dB, now -43 dB.  Load is refused while the network
  analyzer uses the generator, and disabled while the table uploads.  The tables and Noise's
  random.dat are found from the program folder, not the working directory
+-Tools -> Distortion Analyzer: harmonic distortion averaged over many captures (16 to 1000, or
+ until Stop) with the engine below.  Shows frequency, fundamental (V rms, dBV), THD, THD+N in a
+ chosen band (20 kHz by default), noise, a bar chart and table of harmonics 2 to 50 with the noise
+ of the average (a harmonic not 6 dB above it is marked), and the residual (signal minus
+ fundamental) over one period.  "Subtract the other channel" takes the other channel as a
+ circuit's input and shows what the circuit adds, with its gain and phase (auto, not inverting or
+ inverting).  Clipped captures are left out; a change of timebase, range or setting starts again;
+ hints when there are fewer than 10 periods per capture, harmonics beyond half the sample rate, or
+ firmware without the slow-rate fix.  Export writes a CSV file.  Tested on the device (h23 table at
+ 901 Hz, 64 captures in 5.5 s: H2 -70.6 dB, THD -63.9 dB, the same as the engine alone); the
+ reference mode was tested offline only
+-Hardware Mode panel: a Distortion Analyzer button next to Oscilloscope and Network Analyzer, with
+ an animated harmonics icon and a tooltip.  It opens the same window; from the network analyzer it
+ switches back to the oscilloscope first
+-distortion.tcl: a distortion analyser engine after DiAna's method.  Per
+ capture it finds the frequency (level crossings, then the peak of the windowed fundamental to
+ about 4e-8), measures harmonics 2-23 at exact multiples in two passes (the second removes the
+ leakage of the large components), and averages them over captures in phase with the fundamental,
+ so noise falls by sqrt(N) while distortion stays; also THD (noise taken off), THD+N in an optional
+ band, the residual over one period, and a two-channel mode that subtracts the source's own
+ harmonics (flat gain with delay, inverting, or measured gains).  tools/test-distortion.tcl checks
+ it offline on synthetic captures (32 checks).  On the device (h23 table at 901 Hz, 100 captures):
+ H2 -71 dB, H3 -76 dB, THD -64 dB, noise per harmonic -95 to -100 dB, 50-70 ms per capture
 -A reconnect sends the waveform the generator window shows (a Precise Sine or Load Custom table
  is uploaded again) instead of switching to the built-in sine at the same frequency
 -WaveMaker: fixed errors when reopened and when loading a file that is not a picture

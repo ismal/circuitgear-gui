@@ -262,7 +262,7 @@ proc scope::processData {data} {
 		#Each one is caught separately: an error in one of them must not stop the others or the
 		#scope, because the next capture is only requested further down
 		foreach step {display::plotData scope::updateTriggerStatus display::plotXY
-				fft::updateFFT automeasure::automeasure math::updateMath} {
+				fft::updateFFT automeasure::automeasure math::updateMath distgui::capture} {
 			if {[catch {$step} msg opts]} {
 				scope::reportError $step $msg $opts
 			}

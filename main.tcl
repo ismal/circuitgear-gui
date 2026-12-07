@@ -1184,6 +1184,8 @@ display::readColorSettings
 source wavemaker.tcl
 source FFT.tcl
 source thd.tcl
+source distortion.tcl
+source distortionGui.tcl
 source automeasure.tcl
 source math.tcl
 source export.tcl
