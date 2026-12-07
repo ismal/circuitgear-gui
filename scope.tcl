@@ -466,14 +466,23 @@ proc scope::unstickStep2 {answered} {
 	after cancel $scope::unstickId
 	if {$scope::unstickPhase != 1} {return}
 	set scope::unstickPhase 0
-	#Only in the oscilloscope with normal sampling: in strip chart / scan mode a 'c' would stop the
-	#device's strip sampler, and the network analyzer sets up its own captures and trigger
-	if {($timebase::timebaseMode ne "normal") || ($::opMode ne "CircuitGear")} {return}
-	#A request that was never answered is replaced by this one: it gets only one reply
-	if {$answered} {incr scope::pendingCaptures}
-	set scope::lastRequest [clock milliseconds]
-	sendCommand c
-	#The user's trigger level and auto trigger setting (trigger::selectTriggerMode)
+	#Not in strip chart / scan mode: a 'c' would stop the device's strip sampler
+	if {$timebase::timebaseMode ne "normal"} {return}
+	#The capture that replaces the stale one: in the oscilloscope, and for a network analyzer sweep
+	#waiting for its point.  The stale capture was the sweep's own request (thrown away by
+	#processData), so without this one nothing asks again and the sweep stopped after its 12 s
+	#timeout with "Input signal was not detected".  On the original firmware that is the usual
+	#case: entering the analyzer sends M, which leaves the trigger stuck.  This reply reaches
+	#net::processFreqPoint as the point's capture (no older request outstanding).
+	set sweepWaits [expr {($::opMode in {Netalyzer Impedance}) && $net::analyzeEnable && $net::capturePending}]
+	if {($::opMode eq "CircuitGear") || $sweepWaits} {
+		#A request that was never answered is replaced by this one: it gets only one reply
+		if {$answered} {incr scope::pendingCaptures}
+		set scope::lastRequest [clock milliseconds]
+		sendCommand c
+	}
+	#The trigger level and auto trigger setting back, in any mode (trigger::selectTriggerMode).
+	#In a sweep these are the analyzer's own: Auto and 0 V (net::analyze, net::analyzeFrequency).
 	trigger::updateTriggerLevel
 	sendCommand [expr {($trigger::triggerMode eq "Auto") ? "R" : "r"}]
 }

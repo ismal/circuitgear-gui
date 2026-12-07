@@ -271,6 +271,20 @@ Settings and generator
   the bar chart's scale down to -1000 dB)
  -closing the window while averaging says "Stopped"; reopening shows the last results
  -offline test: a check where taking off the noise power matters, the new limits (37 checks)
+-Network analyzer with the original CGM-101 firmware: the stuck-trigger recovery (scope.tcl)
+ threw away the sweep's capture but didn't ask again outside the oscilloscope, so the sweep
+ stopped after 12 s with "Input signal was not detected".  Entering the analyzer sends M, which
+ leaves the original firmware's trigger stuck, so a sweep reaching the fast sample rates would
+ end this way.  The recovery now requests the point's capture again while a sweep waits for it,
+ and puts the trigger level and auto trigger back in every mode.  Tested by faking the stuck reply
+ on the device (patched firmware can't stick): before, the sweep stopped at 500 Hz after 13 of 38
+ points; now all 38 points, 0.4 s longer at most
+-Load Settings (or a reconnect) during a scan or strip chart recording, with the trigger in
+ Single-Shot before: trigger::selectTriggerMode requested a normal capture (B<rate> c), which
+ re-timed the device's strip sampler.  On the device a 100 ms recording went on at 51 samples/s
+ while the GUI kept stamping them 100 ms apart (36.5 s of recording for about 10 s).  It also
+ turned the Single-Shot Reset button on in those modes.  Now neither happens there; leaving scan
+ or strip mode still restarts the captures and the button as before
 -Graticule image: colour names with a space (e.g. "slate gray" from an older color.cfg) are drawn
  again; the image put took them apart and drew nothing
 -README: screenshots of the oscilloscope, network analyzer and Distortion Analyzer

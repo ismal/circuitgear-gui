@@ -212,8 +212,9 @@ proc trigger::selectTriggerMode {} {
 	variable previousTriggerMode
 	
 	
-	#Enable/Disable the single-shot button depeding on the trigger mode
-	if {$trigger::triggerMode!="Single-Shot"} {
+	#Enable/Disable the single-shot button depending on the trigger mode; in scan / strip chart mode
+	#the trigger controls stay disabled (timebase::adjustTimebase enables them again on leaving it)
+	if {($trigger::triggerMode != "Single-Shot") || ($timebase::timebaseMode ne "normal")} {
 		$triggerPath.singleShotReset configure -state disabled
 	} else {
 		$triggerPath.singleShotReset configure -state normal
@@ -231,8 +232,11 @@ proc trigger::selectTriggerMode {} {
 	#Update internal/external
 	trigger::updateTriggerControl
 	
-	#Start capturing if we've switched out of single-shot mode
-	if {$previousTriggerMode=="Single-Shot"} {
+	#Start capturing if we've switched out of single-shot mode.  Not in scan / strip chart mode (Load
+	#Settings or a reconnect get here): the request's B<rate> and c re-timed the device's strip
+	#sampler (on the device: a 100 ms recording went on at 51 samples/s, its times 5x too long).
+	#Leaving those modes requests a capture by itself (timebase::adjustTimebase).
+	if {($previousTriggerMode == "Single-Shot") && ($timebase::timebaseMode eq "normal")} {
 		scope::acquireWaveform
 	}
 	set previousTriggerMode $trigger::triggerMode
