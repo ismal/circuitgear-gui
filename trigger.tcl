@@ -139,6 +139,12 @@ proc trigger::buildControls {triggerPath} {
 		-command trigger::updateTriggerControl
 
 
+	#Quiet arming (trigger::updateQuietArming): only shown when the firmware has it
+	checkbutton $triggerPath.quietArming	\
+		-text "Quiet arming"	\
+		-variable trigger::quietArming	\
+		-command trigger::sendQuietArming
+
 	grid $triggerPath.title -row 0 -column 0 -columnspan 2 -sticky we
 	grid $triggerPath.display -row 1 -column 0 -columnspan 2
 	grid $triggerPath.manualTrigger -row 2 -column 0 -columnspan 2
@@ -147,7 +153,43 @@ proc trigger::buildControls {triggerPath} {
 	grid $triggerPath.singleShotReset -row 5 -column 0 -columnspan 2 -sticky we
 	grid $triggerPath.options -row 6 -column 0 -columnspan 2 -sticky we
 
-	
+	trigger::updateQuietArming
+}
+
+# Quiet arming (CGM-101 with Firmware/Mini/Device1-boffin4.hex or later, feature word trigquiet)
+#----------------------------------------------------------------------------------------------
+# The firmware arms the trigger by writing the comparators' control registers, and a write
+# disturbs the firing comparator for a few microseconds: with a narrow hysteresis band (H 15 or
+# less) that alone can fire the trigger on the wrong slope.  With quiet arming ('U'; 'V' off, the
+# firmware's power-up state) both comparators stay set up and arming only clears a flag.  Measured
+# (docs/CGM-101-firmware.md): it removes the wrong slope for fast signals (20 kHz at 20 us/div, H 10
+# and 15: 0-4 of 30 captures instead of about 25) but not for slow ones (1 kHz, 50 Hz), and at H 5
+# it helps nothing.  The display already moves a wrong-slope capture to the next right edge
+# (display::triggerCrossing); quiet arming matters where the trigger point itself does, e.g. a
+# single shot of a fast signal with a small hysteresis.  Off by default.
+namespace eval trigger {
+	variable quietArming 0
+}
+
+# Shows the tick box when the device's firmware has quiet arming, and sends its state (at every
+# connect, from initializeCGR after the firmware query: a reconnected or power-cycled device has
+# it off again)
+proc trigger::updateQuietArming {} {
+	set has [expr {($::deviceType eq "mini") && [usbSerial::firmwareHas trigquiet]}]
+	if {[info exists trigger::triggerPath] && [winfo exists $trigger::triggerPath.quietArming]} {
+		if {$has} {
+			grid $trigger::triggerPath.quietArming -row 7 -column 0 -columnspan 2 -sticky w
+		} else {
+			grid remove $trigger::triggerPath.quietArming
+		}
+	}
+	if {$has} {trigger::sendQuietArming}
+}
+
+proc trigger::sendQuietArming {} {
+	#'U' and 'V' mean something else to other firmware (e.g. the SIG101's 'U')
+	if {($::deviceType ne "mini") || ![usbSerial::firmwareHas trigquiet]} {return}
+	sendCommand [expr {$trigger::quietArming ? "U" : "V"}]
 }
 
 proc trigger::selectTriggerMode {} {

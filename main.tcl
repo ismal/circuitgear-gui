@@ -164,6 +164,8 @@ proc initializeCGR {} {
 	if {$::deviceType == "mini"} {
 		usbSerial::queryFirmwarePatch
 	}
+	#Quiet arming tick box: shown (and its state sent) only for firmware that has it
+	trigger::updateQuietArming
 
 	#Read vertical scale calibration from the device
 	cal::readConfig

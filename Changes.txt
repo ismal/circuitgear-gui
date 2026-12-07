@@ -124,6 +124,10 @@ CGM-101 firmware (optional)
  record jumped by one sample period shortly before the trigger point: invisible on the screen, but
  -39 dBc sidebands next to a sine in a spectrum and a wrong second harmonic.  Flashed and tested on
  the device: no jump left at 52 and 26 kS/s ('g' feature word "slipfix")
+-Trigger panel: a "Quiet arming" tick box, shown only when the firmware has it (boffin4 and later,
+ feature word trigquiet); off by default, sent again at every connect.  It stops the wrong-slope
+ trigger for fast signals (20 kHz, H 10-15: 0-4 of 30 captures instead of about 25), not for slow
+ ones; the display realigns wrong-slope captures either way
 -The oscilloscope screen has a CRT look: dark green background, solid 10x10 graticule with
  centre lines and 1/5-division ticks, and a 4:3 plot area (the width follows the height)
 
