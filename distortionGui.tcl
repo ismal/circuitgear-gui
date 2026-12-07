@@ -102,6 +102,18 @@ namespace eval distgui {
 	variable lastKmax 0
 	variable lastFs 0
 	variable lastCode ""
+	#The window's settings when they last changed (distgui::settingsChanged)
+	variable settingsKey ""
+	#Why the average started again by itself ("" after Start)
+	variable restartNote ""
+	#Captures still to leave out after a change of timebase, range or inversion
+	variable dropCaptures 0
+	#The scope's part of the key (sample rate, scales, inversion) of the last capture
+	variable hwKey ""
+	#What the current average was taken with: channel, reference on/off, THD+N band used
+	variable avgChannel A
+	variable avgReference 0
+	variable bandUsed ""
 	#Readouts
 	variable status "Stopped.  Start averages the next captures."
 	variable freqText "-"
@@ -243,17 +255,25 @@ proc distgui::openWindow {} {
 	grid $w.res -row 5 -column 0 -columnspan 2 -padx 6 -pady {0 6} -sticky w
 
 	bind $w <Destroy> {if {"%W" eq ".dist"} distgui::closed}
-	distgui::drawBars {}
-	distgui::drawResidual {} 0
+	set distgui::settingsKey [distgui::currentSettings]
+	#Reopened: the last average's results again (the readouts kept them)
+	if {[info exists dist::acc(n)] && $dist::acc(n) > 0} {
+		distgui::show
+	} else {
+		distgui::drawBars {}
+		distgui::drawResidual {} 0
+	}
 	distgui::buttons
 }
 
 proc distgui::closed {} {
-	variable running 0
+	variable running
 	variable afterId
 	variable pending ""
 	after cancel $afterId
 	set afterId ""
+	if {$running} {set distgui::status "Stopped after [distgui::countText] (window closed)."}
+	set running 0
 }
 
 proc distgui::buttons {} {
@@ -271,6 +291,9 @@ proc distgui::start {} {
 	}
 	set running 1
 	distgui::clear
+	set distgui::hwKey ""
+	set distgui::restartNote ""
+	set distgui::settingsKey [distgui::currentSettings]
 	set distgui::status "Waiting for captures (the scope must be running, not stopped in Single-Shot)."
 	distgui::buttons
 }
@@ -285,6 +308,7 @@ proc distgui::stop {} {
 
 proc distgui::clear {} {
 	variable key ""
+	variable dropCaptures 0
 	variable skipped 0
 	variable clipped 0
 	variable lastError ""
@@ -293,12 +317,26 @@ proc distgui::clear {} {
 	dist::resetPair
 }
 
-# A setting in the window changed: the average so far no longer applies
+# A setting in the window may have changed (also called for every key released in the band entry):
+# when one did, the average so far no longer applies.  Stopped or done, the results stay as they
+# are (they keep the channel and reference they were taken with, for show and export).
 proc distgui::settingsChanged {} {
+	variable settingsKey
+	set k [distgui::currentSettings]
+	if {$k eq $settingsKey} return
+	set settingsKey $k
 	if {$distgui::running} {
 		distgui::clear
+		#The user did this, so the status needn't keep explaining it (as it does for a restart
+		#by itself)
+		set distgui::restartNote ""
 		set distgui::status "Settings changed: averaging again."
 	}
+}
+
+proc distgui::currentSettings {} {
+	list $distgui::channel $distgui::reference $distgui::polarity $distgui::harmonics	\
+		$distgui::count [distgui::bandHz]
 }
 
 # The bandwidth entry: a positive number of Hz, or "" for none
@@ -371,13 +409,39 @@ proc distgui::analyseOne {} {
 	set snapM [dict get $p snap$ch]
 	set snapR [dict get $p snap$other]
 	set bandHz [distgui::bandHz]
-	#Everything the average depends on (the ground marker position doesn't matter)
-	set newKey [list $ch $distgui::reference $distgui::polarity $distgui::harmonics $bandHz $fs	\
-		[lindex $snapM 1] [lindex $snapM 3] [expr {$distgui::reference ? [lrange $snapR 1 1] : ""}]]
-	if {$newKey ne $key} {
-		if {$key ne ""} {set distgui::status "Timebase or range changed: averaging again."}
+	#Everything the average depends on.  The scope's part: the sample rate and both channels' scale
+	#and inversion (the ground marker position doesn't matter); kept apart from the window's
+	#settings, whose changes (distgui::clear) must not hide a range change just before them.
+	variable hwKey
+	#(with the channel and reference setting first: a change of those is the user's, not the scope's)
+	set hw [list $ch $distgui::reference $fs [lindex $snapM 1] [lindex $snapM 3]	\
+		[expr {$distgui::reference ? [list [lindex $snapR 1] [lindex $snapR 3]] : ""}]]
+	set newKey [list $distgui::polarity $distgui::harmonics $bandHz $hw]
+	if {$hwKey ne "" && [lrange $hw 0 1] eq [lrange $hwKey 0 1] && $hw ne $hwKey} {
+		#A capture is nearly always on its way, so this one was probably taken before the change
+		#(with the old range or sample rate), and after a range change the next can be too: on
+		#the device, going from 0.5 back to 0.2 V/div, the second capture still had a tenth of
+		#the amplitude.  Both are left out.
 		distgui::clear
 		set key $newKey
+		set hwKey $hw
+		set distgui::avgChannel $ch
+		set distgui::avgReference $distgui::reference
+		set distgui::restartNote "timebase, range or inversion changed"
+		set distgui::status "Started again: $distgui::restartNote."
+		set distgui::dropCaptures 1
+		return
+	}
+	set hwKey $hw
+	if {$newKey ne $key} {
+		distgui::clear
+		set key $newKey
+		set distgui::avgChannel $ch
+		set distgui::avgReference $distgui::reference
+	}
+	if {$distgui::dropCaptures > 0} {
+		incr distgui::dropCaptures -1
+		return
 	}
 	set distgui::lastFs $fs
 	set distgui::lastCode [dict get $p code]
@@ -398,22 +462,10 @@ proc distgui::analyseOne {} {
 		if {$distgui::reference} {
 			set pair [dist::analysePair [distgui::volts $rawR $snapR] $vM]
 			lassign $pair mR mM
-			if {$dist::accPair(n) == 0} {
-				#Inverting or not: fixed for the whole average.  Auto: the output's fundamental more
-				#than 90 degrees from the input's (B's fundamental phase relative to A's)
-				switch $distgui::polarity {
-					inverting {set distgui::inverting 1}
-					normal {set distgui::inverting 0}
-					default {set distgui::inverting [expr {[lindex [dict get $mM a] 0 0] < 0}]}
-				}
-			}
-			dist::addPair $pair [expr {$distgui::inverting ? "invert" : ""}]
-			dist::add $mM
 			set wNow [dict get $mR w]
 		} else {
-			set m [dist::analyse $vM]
-			dist::add $m
-			set wNow [dict get $m w]
+			set mM [dist::analyse $vM]
+			set wNow [dict get $mM w]
 		}
 	} msg]
 	if {$err} {
@@ -423,16 +475,47 @@ proc distgui::analyseOne {} {
 		distgui::advice "" $fs
 		return
 	}
+	#The signal itself changed (the generator's frequency or amplitude): the average so far is of
+	#something else, so start again with this capture.  The generator and scope clocks drift by
+	#about 0.02%, the amplitude by far less than 10%.
+	set n $dist::acc(n)
+	if {$n > 0} {
+		set wMean [expr {$dist::acc(sumW)/$n}]
+		set a1Mean [expr {hypot($dist::acc(sr,1), $dist::acc(si,1))/$n}]
+		lassign [lindex [dict get $mM a] 0] a1r a1i
+		set a1 [expr {hypot($a1r, $a1i)}]
+		if {abs($wNow-$wMean) > 0.01*$wMean || abs($a1-$a1Mean) > 0.1*$a1Mean} {
+			set k $key
+			distgui::clear
+			set key $k
+			set distgui::restartNote "the signal's frequency or amplitude changed"
+		}
+	}
+	if {$distgui::reference} {
+		if {$dist::accPair(n) == 0} {
+			#Inverting or not: fixed for the whole average.  Auto: the output's fundamental more
+			#than 90 degrees from the input's (B's fundamental phase relative to A's)
+			switch $distgui::polarity {
+				inverting {set distgui::inverting 1}
+				normal {set distgui::inverting 0}
+				default {set distgui::inverting [expr {[lindex [dict get $mM a] 0 0] < 0}]}
+			}
+		}
+		dist::addPair $pair [expr {$distgui::inverting ? "invert" : ""}]
+	}
+	dist::add $mM
+	set distgui::bandUsed [dict get $mM band]
 	set distgui::lastPeriods [expr {$wNow*[llength $vM]/(2*acos(-1))}]
-	set distgui::lastKmax [expr {int(acos(-1)/$wNow)}]
+	set distgui::lastKmax [dist::kmax $wNow [llength $vM]]
 	distgui::show
+	set note [expr {$distgui::restartNote ne "" ? "  Started again: $distgui::restartNote." : ""}]
 	if {$distgui::count > 0 && $dist::acc(n) >= $distgui::count} {
 		set distgui::done 1
 		set running 0
-		set distgui::status "Done: [distgui::countText].  Restart averages again."
+		set distgui::status "Done: [distgui::countText].  Restart averages again.$note"
 		distgui::buttons
 	} else {
-		set distgui::status "Averaging: [distgui::countText]."
+		set distgui::status "Averaging: [distgui::countText].$note"
 	}
 	distgui::advice $wNow $fs
 }
@@ -446,8 +529,13 @@ proc distgui::advice {w fs} {
 				frequency better." $distgui::lastPeriods]
 		}
 		if {$distgui::lastKmax < $distgui::harmonics} {
-			lappend t [format "Harmonics above H%d are beyond half the sample rate (%.0f Hz): a\
+			lappend t [format "Harmonics above H%d are at or near half the sample rate (%.0f Hz): a\
 				faster timebase measures more of them." $distgui::lastKmax [expr {$fs/2}]]
+		}
+		set bandHz [distgui::bandHz]
+		if {$bandHz ne "" && $bandHz < $fs/2 && $distgui::bandUsed eq ""} {
+			lappend t [format "The THD+N band (%g Hz) is below the second harmonic (%.0f Hz), so\
+				THD+N is measured up to half the sample rate instead." $bandHz [expr {$w*$fs/acos(-1)}]]
 		}
 	}
 	set code $distgui::lastCode
@@ -482,12 +570,13 @@ proc distgui::show {} {
 	set thd [dict get $r thd]
 	set distgui::thdText "[distgui::pct $thd] % ([distgui::db $thd] dB), H2-H[expr {[llength [dict get $r h]]+1}]"
 	set thdn [dict get $r thdn]
-	set bandHz [distgui::bandHz]
-	set bandText [expr {($bandHz ne "" && $bandHz < $fs/2) ? "to [format %g $bandHz] Hz" : "to [format %.0f [expr {$fs/2}]] Hz"}]
+	set bandUsed $distgui::bandUsed
+	set bandText [expr {$bandUsed ne "" ? "to [format %g [expr {$bandUsed*$fs/(2*$pi)}]] Hz" : "to [format %.0f [expr {$fs/2}]] Hz"}]
 	set distgui::thdnText "[distgui::pct $thdn] % ([distgui::db $thdn] dB) $bandText"
 	set distgui::noiseText "[distgui::db [dict get $r noise]] dB without the harmonics"
 	set rows {}
-	if {$distgui::reference} {
+	#With the channel and reference the average was taken with, whatever the window shows now
+	if {$distgui::avgReference && $dist::accPair(n) > 0} {
 		set rp [dist::resultsPair]
 		lassign [dict get $rp gain] gr gi
 		set g [expr {hypot($gr,$gi)}]
@@ -515,6 +604,15 @@ proc distgui::resolved {level noise} {
 	expr {$dist::acc(n) >= 2 && $level > $noise + 6}
 }
 
+# Is the noise of the average known: not from a single capture (dist::results gives -999 dB then)
+proc distgui::noiseKnown {noise} {
+	expr {$dist::acc(n) >= 2 && $noise > -999}
+}
+
+proc distgui::noiseCell {noise} {
+	expr {[distgui::noiseKnown $noise] ? [format %.1f $noise] : "-"}
+}
+
 proc distgui::table {rows pair} {
 	set t .dist.harm.table
 	$t configure -state normal
@@ -524,14 +622,14 @@ proc distgui::table {rows pair} {
 		foreach row $rows {
 			lassign $row k lev noise out src
 			set mark [expr {[distgui::resolved $lev $noise] ? " " : "<"}]
-			$t insert end [format "H%-2d %s%6.1f  %6.1f   %6.1f  %6.1f\n" $k $mark $lev $noise $out $src]
+			$t insert end [format "H%-2d %s%6.1f  %6s   %6.1f  %6.1f\n" $k $mark $lev [distgui::noiseCell $noise] $out $src]
 		}
 	} else {
 		$t insert end "     Level    noise  power avg\n"
 		foreach row $rows {
 			lassign $row k lev noise pw
 			set mark [expr {[distgui::resolved $lev $noise] ? " " : "<"}]
-			$t insert end [format "H%-2d %s%6.1f   %6.1f   %6.1f\n" $k $mark $lev $noise $pw]
+			$t insert end [format "H%-2d %s%6.1f   %6s   %6.1f\n" $k $mark $lev [distgui::noiseCell $noise] $pw]
 		}
 	}
 	$t insert end "\n< : not above the noise of the average"
@@ -554,7 +652,9 @@ proc distgui::drawBars {rows} {
 	#after 1000, so -120 dB is the floor; go lower only when a noise line would fall below it
 	set bottom -120.0
 	foreach row $rows {
-		while {[lindex $row 2] < $bottom} {set bottom [expr {$bottom-20}]}
+		set noise [lindex $row 2]
+		if {![distgui::noiseKnown $noise]} continue
+		while {$noise < $bottom} {set bottom [expr {$bottom-20}]}
 	}
 	set ypos [list apply {{v top bottom y0 y1} {
 		set v [expr {max($bottom, min($top, $v))}]
@@ -573,13 +673,15 @@ proc distgui::drawBars {rows} {
 	set n [llength $rows]
 	set slot [expr {double($x1-$x0)/$n}]
 	set bw [expr {max(2.0, $slot*0.6)}]
+	#Rows with a reference have 5 fields (distgui::show)
+	set pair [expr {[llength [lindex $rows 0]] == 5}]
 	set i 0
 	foreach row $rows {
 		lassign $row k lev noise out
 		set xc [expr {$x0 + ($i+0.5)*$slot}]
 		set yl [{*}$ypos $lev $top $bottom $y0 $y1]
 		set yn [{*}$ypos $noise $top $bottom $y0 $y1]
-		if {$distgui::reference && $out ne ""} {
+		if {$pair} {
 			#the output's own level (input harmonics included), as an outline behind
 			set yo [{*}$ypos $out $top $bottom $y0 $y1]
 			$c create rectangle [expr {$xc-$bw/2-2}] $yo [expr {$xc+$bw/2+2}] $y1 -outline #909090
@@ -590,15 +692,17 @@ proc distgui::drawBars {rows} {
 			#not 6 dB above the noise of the average: pale, the level is an upper bound
 			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #cfdff0 -outline #9ab8d8
 		}
-		#noise of the average
-		$c create line [expr {$xc-$slot/2+1}] $yn [expr {$xc+$slot/2-1}] $yn -fill #d04040
+		#noise of the average (not known from one capture)
+		if {[distgui::noiseKnown $noise]} {
+			$c create line [expr {$xc-$slot/2+1}] $yn [expr {$xc+$slot/2-1}] $yn -fill #d04040
+		}
 		if {$slot >= 16 || $i % 2 == 0} {
 			$c create text $xc [expr {$y1+10}] -text $k -font TkSmallCaptionFont
 		}
 		incr i
 	}
 	set legend [list "blue: measured" #2f6fb0 "pale: within noise" #7fa3c8 "red: noise of the average" #d04040]
-	if {$distgui::reference} {lappend legend "grey: output incl. input" #808080}
+	if {$pair} {lappend legend "grey: output incl. input" #808080}
 	set y [expr {$y0+4}]
 	foreach {text colour} $legend {
 		$c create text [expr {$x1-4}] $y -anchor ne -font TkSmallCaptionFont -fill $colour -text $text
@@ -656,48 +760,59 @@ proc distgui::export {} {
 	set file [tk_getSaveFile -parent .dist -title "Export distortion results" -defaultextension .csv	\
 		-filetypes {{"CSV files" {.csv}} {"All files" *}} -initialfile distortion.csv]
 	if {$file eq ""} return
+	#All lines first, then the file: an error leaves no half-written file.  The channel and
+	#reference are the ones the average was taken with, whatever the window shows now.
 	if {[catch {
-		set ch [open $file w]
 		set r [dist::results]
 		set fs $distgui::lastFs
-		puts $ch "Distortion Analyzer,[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S}]"
-		puts $ch "Channel,$distgui::channel"
-		puts $ch "Captures,[dict get $r n]"
-		puts $ch "Sample rate (S/s),[format %.3f $fs]"
-		puts $ch "Frequency (Hz),[format %.4f [expr {[dict get $r w]*$fs/(2*acos(-1))}]]"
-		puts $ch "Fundamental (V rms),[format %.6g [expr {abs([dict get $r amp1])/sqrt(2)}]]"
-		puts $ch "THD (dB),[distgui::db [dict get $r thd]]"
-		puts $ch "THD+N (dB),[distgui::db [dict get $r thdn]],$distgui::thdnText"
-		puts $ch "Noise without harmonics (dB),[distgui::db [dict get $r noise]]"
-		if {$distgui::reference} {
+		set pair [expr {$distgui::avgReference && $dist::accPair(n) > 0}]
+		set lines {}
+		lappend lines "Distortion Analyzer,[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S}]"
+		lappend lines "Channel,$distgui::avgChannel"
+		if {$pair} {
+			lappend lines "Reference channel,[expr {$distgui::avgChannel eq "A" ? "B" : "A"}]"
+		}
+		lappend lines "Captures,[dict get $r n]"
+		lappend lines "Sample rate (S/s),[format %.3f $fs]"
+		lappend lines "Frequency (Hz),[format %.4f [expr {[dict get $r w]*$fs/(2*acos(-1))}]]"
+		lappend lines "Fundamental (V rms),[format %.6g [expr {abs([dict get $r amp1])/sqrt(2)}]]"
+		lappend lines "THD (dB),[distgui::db [dict get $r thd]]"
+		lappend lines "THD+N (dB),[distgui::db [dict get $r thdn]],$distgui::thdnText"
+		lappend lines "Noise without harmonics (dB),[distgui::db [dict get $r noise]]"
+		if {$pair} {
 			set rp [dist::resultsPair]
 			lassign [dict get $rp gain] gr gi
-			puts $ch "Circuit gain,[format %.6g [expr {hypot($gr,$gi)}]],phase (deg),[format %.2f [expr {atan2($gi,$gr)*180/acos(-1)}]]"
-			puts $ch "Circuit THD (dB),[distgui::db [dict get $rp thd]]"
-			puts $ch ""
-			puts $ch "Harmonic,Circuit (dB),Noise (dB),Output (dB),Input (dB)"
+			lappend lines "Circuit gain,[format %.6g [expr {hypot($gr,$gi)}]],phase (deg),[format %.2f [expr {atan2($gi,$gr)*180/acos(-1)}]]"
+			lappend lines "Circuit THD (dB),[distgui::db [dict get $rp thd]]"
+			lappend lines ""
+			lappend lines "Harmonic,Circuit (dB),Noise (dB),Output (dB),Input (dB)"
 			foreach out [dict get $r h] dev [dict get $rp h] src [dict get $rp source] {
 				if {$out eq "" || $dev eq ""} continue
-				puts $ch [format "%d,%.2f,%.2f,%.2f,%.2f" [lindex $dev 0] [lindex $dev 1] [lindex $dev 2] [lindex $out 1] [lindex $src 1]]
+				lappend lines [format "%d,%.2f,%s,%.2f,%.2f" [lindex $dev 0] [lindex $dev 1]	\
+					[distgui::noiseCell [lindex $dev 2]] [lindex $out 1] [lindex $src 1]]
 			}
 		} else {
-			puts $ch ""
-			puts $ch "Harmonic,Level (dB),Noise (dB),Power average (dB),Phase (deg)"
+			lappend lines ""
+			lappend lines "Harmonic,Level (dB),Noise (dB),Power average (dB),Phase (deg)"
 			foreach h [dict get $r h] ph [dict get $r phase] {
-				puts $ch [format "%d,%.2f,%.2f,%.2f,%.1f" {*}$h [expr {$ph*180/acos(-1)}]]
+				lassign $h k lev noise pw
+				lappend lines [format "%d,%.2f,%s,%.2f,%.1f" $k $lev [distgui::noiseCell $noise] $pw	\
+					[expr {$ph*180/acos(-1)}]]
 			}
 		}
-		puts $ch ""
-		puts $ch "Phase (deg),Residual (V)"
+		lappend lines ""
+		lappend lines "Phase (deg),Residual (V)"
 		set B [llength [dict get $r residual]]
 		set i 0
 		foreach v [dict get $r residual] {
-			puts $ch [format "%.2f,%.6g" [expr {($i+0.5)*360.0/$B}] $v]
+			lappend lines [format "%.2f,%.6g" [expr {($i+0.5)*360.0/$B}] $v]
 			incr i
 		}
+		set ch [open $file w]
+		puts $ch [join $lines \n]
 		close $ch
 	} msg]} {
-		catch {close $ch}
+		if {[info exists ch]} {catch {close $ch}}
 		tk_messageBox -parent .dist -icon error -title "Distortion Analyzer" -type ok -message "Could not write $file:\n$msg"
 	}
 }

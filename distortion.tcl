@@ -115,7 +115,8 @@ proc dist::amplitude {xw w} {
 }
 
 # The frequency (radians per sample) from the level crossings: rising crossings of the mean, counted
-# only after the record went below mean - 10% of the amplitude.  "" with fewer than 3 crossings.
+# only after the record went below mean - 10% of the amplitude.  "" with fewer than 3 crossings
+# (about 2 periods; dist::analyse wants at least 4 periods anyway).
 proc dist::crossingW {x} {
 	variable pi
 	set N [llength $x]
@@ -174,7 +175,13 @@ proc dist::refineW {xw w0} {
 #   fold   the THD+N residual (record minus dc and fundamental) summed per bin of the fundamental's
 #          phase, and the counts per bin
 #   clipped 1 when a sample is at the A/D limits
-# or an error when the record has fewer than 3 periods or more harmonics than fit below Nyquist.
+#   band   the THD+N band used (radians per sample), "" when none: dist::band is ignored when it
+#          would leave out the second harmonic
+# or an error when the record has fewer than 4 periods or no harmonic below Nyquist.
+#
+#Fewer than 4 periods: dc, the fundamental and its mirror at -w then lie within the window's main
+#lobe (4 bins either side) and pull on each other; THD+N, noise and the harmonics come out wrong by
+#up to 15 dB, depending on the start phase, and averaging doesn't remove it.
 proc dist::analyse {x {w ""}} {
 	variable K
 	variable pi
@@ -190,10 +197,11 @@ proc dist::analyse {x {w ""}} {
 	set xw [lmap v $xd g $win {expr {$v*$g}}]
 	if {$w eq ""} {
 		set w0 [crossingW $x]
-		if {$w0 eq ""} {error "fewer than 3 periods in the record"}
+		if {$w0 eq ""} {error "fewer than 4 periods in the record"}
 		set w [refineW $xw $w0]
 	}
-	set Kmax [expr {int(($pi-1e-9)/$w)}]
+	if {$w*$N/(2*$pi) < 4} {error "fewer than 4 periods in the record"}
+	set Kmax [kmax $w $N]
 	if {$Kmax < 2} {error "no harmonic below half the sample rate"}
 	set Kuse [expr {min($K, $Kmax)}]
 	set idx [indices $N]
@@ -232,9 +240,10 @@ proc dist::analyse {x {w ""}} {
 	set s1 0.0; set sK 0.0
 	foreach v $e1 u $eK {set s1 [expr {$s1 + $v*$v}]; set sK [expr {$sK + $u*$u}]}
 	variable band
-	if {$band ne ""} {
-		set s1 [expr {[bandPower $e1 $band]*$N}]
-		set sK [expr {[bandPower $eK $band]*$N}]
+	set bandUsed [expr {($band ne "" && $band >= 2*$w) ? $band : ""}]
+	if {$bandUsed ne ""} {
+		set s1 [expr {[bandPower $e1 $bandUsed]*$N}]
+		set sK [expr {[bandPower $eK $bandUsed]*$N}]
 	}
 	set clipped [expr {[tcl::mathfunc::min {*}$x] <= $clipLow || [tcl::mathfunc::max {*}$x] >= $clipHigh}]
 	#Folded onto the fundamental's phase w n + phi
@@ -248,7 +257,15 @@ proc dist::analyse {x {w ""}} {
 	}
 	set rms1 [expr {$amp1/sqrt(2)}]
 	dict create w $w dc $dc c $c a $a thdn [expr {sqrt($s1/$N)/$rms1}] noise [expr {sqrt($sK/$N)/$rms1}] \
-		fold [list $foldSum $foldCnt] clipped $clipped
+		fold [list $foldSum $foldCnt] clipped $clipped band $bandUsed
+}
+
+# The highest harmonic measured at w (radians per sample) in N samples: at least 2 bins below half
+# the sample rate.  Closer to it, the harmonic's mirror image (at 2 pi - k w) falls in the window's
+# main lobe and the measured level is wrong (0.2 bin away: 19 dB too low).
+proc dist::kmax {w N} {
+	variable pi
+	expr {int(($pi - 2*2*$pi/$N)/$w)}
 }
 
 # The mean square of the part of e (N = 2^k samples) between 4 bins and wb radians per sample, from

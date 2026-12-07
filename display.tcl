@@ -484,10 +484,22 @@ proc display::drawAxes {} {
 # display::gridPut
 #
 # Paints one rectangle of the graticule image; an empty or unknown colour paints nothing (as a
-# canvas line with -fill "" drew nothing)
+# canvas line with -fill "" drew nothing).  The colour goes in as #rrggbb: photo put reads its
+# data as a list of rows of colours, so a name with a space, such as "slate gray" (the original
+# release's grid colour, still in older color.cfg files), would be taken apart.
 proc display::gridPut {img color x1 y1 x2 y2} {
+	variable photoColors
 	if {$color eq ""} return
-	catch {$img put $color -to $x1 $y1 $x2 $y2}
+	if {![info exists photoColors($color)]} {
+		if {[catch {winfo rgb . $color} rgb]} {
+			set photoColors($color) ""
+		} else {
+			lassign $rgb r g b
+			set photoColors($color) [format #%02x%02x%02x [expr {$r/257}] [expr {$g/257}] [expr {$b/257}]]
+		}
+	}
+	if {$photoColors($color) eq ""} return
+	catch {$img put $photoColors($color) -to $x1 $y1 $x2 $y2}
 }
 
 # display::gridImage

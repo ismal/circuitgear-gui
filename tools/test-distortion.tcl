@@ -126,7 +126,6 @@ check "THD+N with noise" [expr {abs([dist::db [dict get $r thdn]] - [dist::db $t
 	[format "%.2f dB (expected %.2f)" [dist::db [dict get $r thdn]] [dist::db $thdnTrue]]
 set fHz [expr {[dict get $r w]*52054.0/(2*$::pi)}]
 check "mean frequency" [expr {abs($fHz-901.3) < 0.05}] [format "%.3f Hz, sd %.3f Hz" $fHz [expr {[dict get $r wSd]*52054.0/(2*$::pi)}]]
-
 # --- 4. The residual (record minus dc and fundamental), averaged over one period: the harmonics'
 #waveform, with the noise averaged down
 set res [dict get $r residual]
@@ -144,6 +143,20 @@ check "residual period has the harmonics' shape" [expr {$rel < 0.03}] [format "r
 set noiseTrue [expr {sqrt(0.75**2+1/12.0)/(760.0/sqrt(2))}]
 check "noise without the harmonics" [expr {abs([dist::db [dict get $r noise]] - [dist::db $noiseTrue]) < 0.3}] \
 	[format "%.2f dB (expected %.2f)" [dist::db [dict get $r noise]] [dist::db $noiseTrue]]
+#The noise power taken off matters only for harmonics near the noise of the average: one harmonic at
+#-85 dB and 20 captures.  Without it, THD would be the sum of all harmonics' averaged powers.
+dist::reset
+for {set i 0} {$i < 20} {incr i} {
+	dist::add [dist::analyse [synth harm {{3 -85 0.2}} theta [expr {2*$::pi*rand()}] noise 0.75 round 1]]
+}
+set r [dist::results]
+set without 0.0
+foreach h [dict get $r h] {set without [expr {$without + pow(10, [lindex $h 1]/10.0)}]}
+set with [dist::db [dict get $r thd]]
+set without [expr {10*log10($without)}]
+check "THD near the noise: noise power taken off brings it closer" [expr {abs($with+85) < abs($without+85) - 0.5}] \
+	[format "%.2f dB with, %.2f dB without (true -85)" $with $without]
+
 # --- 4b. THD+N in a band: an aliased step image of the generator (22.5 kHz, -45 dBc, not a harmonic)
 #counts without a band and is left out with a 20 kHz band; the noise counts by the band's share
 proc withImage {x} {
@@ -168,12 +181,32 @@ foreach {band label expect} [list "" "no band" [expr {sqrt($thdTrue**2 + $sig2/$
 	check "THD+N, $label, with an aliased image" [expr {abs([dist::db [dict get $r thdn]] - [dist::db $expect]) < 0.3}] \
 		[format "%.2f dB (expected %.2f; THD %.2f)" [dist::db [dict get $r thdn]] [dist::db $expect] [dist::db [dict get $r thd]]]
 }
+#A band that would leave out the second harmonic is not used
+set dist::band [expr {2*$::pi*1500.0/52054.0}]
+set m [dist::analyse [synth harm {{2 -60 0.5}}]]
+set dist::band ""
+set m0 [dist::analyse [synth harm {{2 -60 0.5}}]]
+check "a band below the second harmonic is ignored" [expr {[dict get $m band] eq "" && abs([dict get $m thdn]-[dict get $m0 thdn]) < 1e-9}] \
+	[format "THD+N %.2f dB" [dist::db [dict get $m thdn]]]
 set dist::band ""
 
-# --- 5. Clipping and too few periods
+# --- 5. Clipping, too few periods, harmonics near half the sample rate
 set m [dist::analyse [synth A1 1100.0 round 1]]
 check "clipped capture is flagged" [dict get $m clipped]
-check "fewer than 3 periods is an error" [catch {dist::analyse [synth f 100.0]} msg] $msg
+check "2 periods is an error" [catch {dist::analyse [synth f 100.0]} msg] $msg
+check "3.2 periods is an error" [catch {dist::analyse [synth f [expr {3.2*52054/1024}]]} msg] $msg
+check "4.5 periods is measured" [expr {![catch {dist::analyse [synth f [expr {4.5*52054/1024}] harm {{2 -60 0}}]} m]}]
+#H10 0.2 bin below half the sample rate: its mirror image is in the window's main lobe, so it is
+#left out instead of being measured 19 dB low and spoiling the noise
+set f [expr {52054.0*(0.5 - 0.2/1024)/10}]
+set dist::K 10
+set m [dist::analyse [synth f $f harm {{3 -60 0.3} {10 -70 0.0}}]]
+set dist::K 23
+dist::reset; dist::add $m
+set r [dist::results]
+check "a harmonic within 2 bins of half the sample rate is left out" \
+	[expr {[llength [dict get $r h]] == 8 && abs([lindex [dict get $r h] 1 1]+60) < 0.1}] \
+	[format "H2-H%d measured, H3 %.2f dB" [expr {[llength [dict get $r h]]+1}] [lindex [dict get $r h] 1 1]]
 
 # --- 6. Two channels: the source's own harmonics cancelled
 set src {{2 -50 0.4} {3 -55 1.2} {4 -70 0.0}}
@@ -189,7 +222,9 @@ foreach {label gain gains} {"non-inverting, gain 0.8" 0.8 "" "inverting, gain -0
 	}
 	set r [dist::resultsPair]
 	set h [dict get $r h]
-	foreach want {{2 -70 0.7} {5 -80 1.5}} {
+	#H5 is 19 dB above the noise of the average, so it scatters by about 1 dB (seen: -78.7 to -81.9
+	#over 7 seeds); 2.5 dB is about 3 sigma
+	foreach want {{2 -70 0.7} {5 -80 2.5}} {
 		lassign $want k db tol
 		set got [lindex $h [expr {$k-2}] 1]
 		check "$label: device H$k at $db dB" [expr {abs($got-$db) < $tol}] [format "%.2f dB" $got]

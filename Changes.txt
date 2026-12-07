@@ -252,7 +252,27 @@ Settings and generator
  switches back to the oscilloscope first
 -Distortion Analyzer bar chart: a harmonic within the noise of the average is drawn pale instead
  of as an empty outline, with a legend for blue, pale and red; the scale ends at -120 dB (lower
- only when the noise of the average is below it).  The residual's degree signs showed as "Â°"
+ only when the noise of the average is below it).  The residual's degree signs showed as garbled
+ characters (a UTF-8 literal in a file Tcl reads in the system code page)
+-Distortion Analyzer, after a multi-agent review:
+ -fewer than 4 periods per capture is refused (dc, the fundamental and its mirror share the
+  window's main lobe: THD+N and noise were up to 15 dB off), and harmonics within 2 bins of half
+  the sample rate are left out (their mirror image made them up to 19 dB low)
+ -a THD+N band below the second harmonic is ignored with a hint, instead of showing -inf dB
+ -inverting the reference channel, like the measured one, starts the average again; so does a
+  change of the generator's frequency (1%) or amplitude (10%)
+ -after a change of timebase, range or inversion the next two captures are left out: they were
+  usually taken before the change (on the device, the second one after 0.5 -> 0.2 V/div still had
+  a tenth of the amplitude).  The status says why the average started again
+ -moving the cursor or Tab in the band field no longer starts the average again
+ -show and Export use the channel and reference the average was taken with, not the window's
+  current settings; Export writes nothing when it fails (no half-written file)
+ -after one capture the noise of the average is shown as "-" instead of -999 dB (which pulled
+  the bar chart's scale down to -1000 dB)
+ -closing the window while averaging says "Stopped"; reopening shows the last results
+ -offline test: a check where taking off the noise power matters, the new limits (37 checks)
+-Graticule image: colour names with a space (e.g. "slate gray" from an older color.cfg) are drawn
+ again; the image put took them apart and drew nothing
 -README: screenshots of the oscilloscope, network analyzer and Distortion Analyzer
  (docs/screenshots); LICENSE holds the GPL version 2 text the sources refer to
 -distortion.tcl: a distortion analyser engine after DiAna's method.  Per
