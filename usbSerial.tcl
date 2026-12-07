@@ -519,9 +519,13 @@ proc usbSerial::openSerialPort {} {
 				::usbSerial::closeSerialPort
 				
 				serialSettings
-				
+
 				return 0
 			}
+			#Check for arrived data every 1 ms instead of 10 (Windows only; other systems don't have
+			#this option).  With 10 ms a capture was often noticed a timer tick (15.6 ms) late: about
+			#40 instead of 60 captures/s at the fast timebases on a CGM-101.
+			catch {fconfigure $portHandle -pollinterval 1}
 		} else {
 			exec stty -f $usbSerial::serialPort $usbSerial::baudRate cs8 -parenb -cstopb crtscts
 			fconfigure $portHandle	\

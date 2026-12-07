@@ -196,7 +196,7 @@ proc recorder::updateDataTable {} {
 		if {($dataA=="")||($dataB=="")} {
 			break
 		}
-		array set recorder::dataTable [list "$i,0" [expr {$tableStartIndex+$i}] "$i,1" [format "%.2f"  [expr {$timebase::stripChartSamplePeriod*1E-3*($tableStartIndex+$i)}]] "$i,2" [format "%.5f" $dataA] "$i,3" [format "%.5f" $dataB]]
+		array set recorder::dataTable [list "$i,0" [expr {$tableStartIndex+$i}] "$i,1" [format "%.2f"  [expr {[timebase::stripSamplePeriodSeconds]*($tableStartIndex+$i)}]] "$i,2" [format "%.5f" $dataA] "$i,3" [format "%.5f" $dataB]]
 	}
 	
 	recorder::tableScrollerService

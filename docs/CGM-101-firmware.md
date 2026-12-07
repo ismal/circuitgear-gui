@@ -286,7 +286,9 @@ In the GUI the trace then jumps sideways by half a period on most captures. GUI 
 
 ## Clock and bandwidth (measured)
 
-- **Clock:** the auto-trigger timeout (`a` × 32 µs, from the main clock) is 1.6% short against the PC clock, so the main clock, and with it every sample rate, is about 1.6% fast.
+- **Clock:** the firmware runs on the internal 32 MHz RC oscillator without its DFLL auto-trim, so every sample rate is off by the same factor. On the tested unit it is **1.0183 (1.83% fast)**: 3046 strip chart samples (code `D`) in 59.92 s of PC time, against the firmware's 49.920 S/s. An earlier estimate of 1.6% from the auto-trigger timeout took code `D` as exactly 20 ms. `tools/measure-clock.tcl` measures the factor and writes `clock.cfg`; the GUI multiplies all sample rates by it (`timebase::getSamplingRate` in `CGRMINI.tcl`).
+- **Exact rates:** the slow rates count PER+1 timer clocks per sample. Codes `6`–`C` use TCD0 at 32 MHz with PER = 625, 1250, 3125, 6250, 12500, 31250 and 62500, so code `6` is 32 MHz/626 = 51118 S/s, not 51200. Codes `D`–`J` use TCE0 at 32 MHz/1024 with PER = 625, 1562, 3125, 6250, 15625, 31250 and 62500, so code `D` is 20.032 ms. Codes `1`–`5` are the A/D clock (32 MHz divided by 32 … 512).
+- **Check against the generator:** with the correction, the scope reads the generator 0.26–0.46% above its set frequency at every rate code (without: 1.2–1.5% below). The fast codes (`1`–`5`) read about 0.15% lower than the divided ones; within one code the scatter is about 0.05%. So the generator, with its stored calibration of 0.966, runs about 0.4% high.
 - **Bandwidth:** generator output into channels A and B, sine, 1 MS/s, amplitude from an FFT:
 
 | Frequency | 10 k | 50 k | 100 k | 150 k | 200 k | 250 k | 300 k | 350 k | 400 k | 450 k | 480 k |

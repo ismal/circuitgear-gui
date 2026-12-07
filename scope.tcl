@@ -271,9 +271,11 @@ proc scope::processData {data} {
 		#Get the next capture from the scope.  Cancel a request still scheduled, so two replies close
 		#together can't leave two timers.  (Extra capture requests do not multiply on the CGM-101: a
 		#new "c" replaces a capture in progress; tested: 3 extra requests, rate stayed 1 request/capture.)
+		#At once, not after 10 ms: on Windows that waited for the next 15.6 ms timer tick, a third of
+		#the time per capture at the fast timebases.  The window is redrawn while the reply comes.
 		if {$trigger::triggerMode!="Single-Shot"} {
 			after cancel $scope::acquireId
-			set scope::acquireId [after 10 scope::acquireWaveform]
+			set scope::acquireId [after 0 scope::acquireWaveform]
 		}
 		
 		#See if we are calibrating scope offsets
@@ -762,7 +764,7 @@ proc scope::stripChartSample {data} {
 			incr stripSample
 		} else {
 			#Strip chart mode - calculate the x-position of this sample
-			set xT [expr {$timebase::stripChartSamplePeriod*1.0E-3*$stripSample}]
+			set xT [expr {[timebase::stripSamplePeriodSeconds]*$stripSample}]
 		
 			#Save the current samples to the strip chart display data array
 			lappend stripData [list $stripSample $xT $scrA $scrB $inA $inB]

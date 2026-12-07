@@ -868,11 +868,12 @@ proc display::plotStrip {} {
 
 	#Determine which samples need to be shown on the screen
 	set samplesAvailable [llength $scope::stripData]
-	set first [expr {max(0, round(floor($display::xStart/($timebase::stripChartSamplePeriod*1.0E-3))))}]
+	set stripPeriod [timebase::stripSamplePeriodSeconds]
+	set first [expr {max(0, round(floor($display::xStart/$stripPeriod)))}]
 	if {$first >= $samplesAvailable} {
 		return
 	}
-	set last [expr {round(ceil($display::xEnd/($timebase::stripChartSamplePeriod*1.0E-3)))}]
+	set last [expr {round(ceil($display::xEnd/$stripPeriod))}]
 	if {$last >= $samplesAvailable} {
 		set last $samplesAvailable
 	}

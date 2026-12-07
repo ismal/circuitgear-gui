@@ -26,6 +26,19 @@ Strip chart and scan mode
 -The strip chart uses the custom background colour; its axis labels stay readable
 
 Oscilloscope
+-Correct times and frequencies (CGM-101): its sample clock is the chip's untrimmed RC oscillator,
+ 1.8% fast on the tested unit, so periods, cursor times, frequencies, the FFT axis and strip chart
+ times were 1.5-1.8% off.  tools/measure-clock.tcl measures the unit's factor in a minute (against
+ the PC clock, nothing connected) and writes clock.cfg, which the GUI applies to every sample rate.
+ The divided-down rates also use the firmware's exact dividers (51.2 kHz is really 51118 S/s).
+ Tested: the generator now reads the same at every sample rate (within 0.2%); a 30 s strip chart
+ recording is 0.2% off the PC clock (was 1.5%)
+-Faster screen refresh at the fast timebases: 60 instead of 20 captures per second at 1-10 us/div.
+ The next capture is requested at once (was after 10 ms, which Windows rounds up to its 15.6 ms
+ timer tick), the rest of a capture that is coming in is read at once instead of a tick later,
+ the port is checked for data every 1 ms instead of 10, and the bytes are converted in one step.
+ Measured with the USB driver's Latency Timer set to 1 ms (Device Manager > Ports > USB Serial
+ Port > Port Settings > Advanced; the default 16 ms holds back the last bytes of every capture)
 -Setting changes no longer erase the traces (in Single-Shot they never came back); they are shown dashed instead
 -THD shows n/a when it can't be measured, and averages only the last 10 values at the cursor
 -RMS shows ? when it can't be measured instead of an old value

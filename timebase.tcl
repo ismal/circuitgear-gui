@@ -680,7 +680,14 @@ proc timebase::getPrescaler {} {
 proc timebase::getSamplingPeriod {} {
 
 	return [expr {1.0/[getSamplingRate]}]
-	
+
+}
+
+# timebase::stripSamplePeriodSeconds
+#
+# Time between strip chart samples.  CGRMINI.tcl replaces this with the CGM-101's real period.
+proc timebase::stripSamplePeriodSeconds {} {
+	return [expr {$timebase::stripChartSamplePeriod*1E-3}]
 }
 
 # timebase::confirmClearStrip

@@ -89,34 +89,74 @@ namespace eval timebase {
 	set samplingRates [lmap rate $offsetCalRates {lindex $rate 0}]
 }
 
+# Sample clock correction
+#
+# The CGM-101 runs on the chip's internal 32 MHz RC oscillator, without its automatic trim (the
+# DFLL), so every sample rate is off by the same factor: 1.0182 (1.8% fast) on the tested unit.
+# Times, frequencies and the FFT axis read that much low without this correction.  It differs
+# from unit to unit, so it is read from clock.cfg, which tools/measure-clock.tcl writes (it counts
+# strip chart samples for a minute against the PC clock).  Without clock.cfg: 1.0, nominal.
+namespace eval timebase {
+	variable clockFactor 1.0
+	if {![catch {open clock.cfg r} fileId]} {
+		set line [string trim [gets $fileId]]
+		close $fileId
+		#Only a plausible value: the RC oscillator is within a few % of 32 MHz
+		if {[string is double -strict $line] && ($line > 0.9) && ($line < 1.1)} {
+			set clockFactor $line
+		} else {
+			puts "clock.cfg: ignoring \"$line\" (expected a factor between 0.9 and 1.1)"
+		}
+	}
+}
+
+# timebase::getSamplingRate
+#
+# The real sample rate of the current rate code.  Codes 6-C are timer TCD0 at 32 MHz, codes D-J
+# (scan mode) timer TCE0 at 32 MHz/1024; both count PER+1 clocks per sample, with the PER values
+# in the firmware (625, 1250 ... for 51.2 kHz, 25.6 kHz ...).  So code 6 is 32 MHz/626 = 51118 S/s,
+# not 51200, and code D 20.032 ms, not 20.  Codes 1-5 are the A/D clock itself, exact.
 proc timebase::getSamplingRate {} {
-	variable timebaseIndex
-	variable validTimebases
+	variable clockFactor
 
 	switch [timebase::getPrescaler] {
-		"0" {return 2.0E6}
-		"1" {return 1.0E6}
-		"2" {return 500.0E3}
-		"3" {return 250.0E3}
-		"4" {return 125.0E3}
-		"5" {return 62.5E3}
-		"6" {return 51200.0}
-		"7" {return 25600.0}
-		"8" {return 10240.0}
-		"9" {return 5120.0}
-		"A" {return 2560.0}
-		"B" {return 1024.0}
-		"C" {return 512.0}
-		"D" {return 50.0}
-		"E" {return 20.0}
-		"F" {return 10.0}
-		"G" {return 5.0}
-		"H" {return 2.0}
-		"I" {return 1.0}
-		"J" {return 0.5}
+		"0" {set rate 2.0E6}
+		"1" {set rate 1.0E6}
+		"2" {set rate 500.0E3}
+		"3" {set rate 250.0E3}
+		"4" {set rate 125.0E3}
+		"5" {set rate 62.5E3}
+		"6" {set rate [expr {32.0E6/626}]}
+		"7" {set rate [expr {32.0E6/1251}]}
+		"8" {set rate [expr {32.0E6/3126}]}
+		"9" {set rate [expr {32.0E6/6251}]}
+		"A" {set rate [expr {32.0E6/12501}]}
+		"B" {set rate [expr {32.0E6/31251}]}
+		"C" {set rate [expr {32.0E6/62501}]}
+		"D" {set rate [expr {31250.0/626}]}
+		"E" {set rate [expr {31250.0/1563}]}
+		"F" {set rate [expr {31250.0/3126}]}
+		"G" {set rate [expr {31250.0/6251}]}
+		"H" {set rate [expr {31250.0/15626}]}
+		"I" {set rate [expr {31250.0/31251}]}
+		"J" {set rate [expr {31250.0/62501}]}
 		default {return "?"}
 	}
+	return [expr {$rate*$clockFactor}]
+}
 
+# timebase::stripSamplePeriodSeconds
+#
+# The real time between strip chart samples, for the period chosen in ms
+# (timebase::stripChartSamplePeriod; scope::startStripChart sends codes D-J for 20-2000 ms)
+proc timebase::stripSamplePeriodSeconds {} {
+	variable clockFactor
+	set ms $timebase::stripChartSamplePeriod
+	set counts {20 626 50 1563 100 3126 200 6251 500 15626 1000 31251 2000 62501}
+	if {[dict exists $counts $ms]} {
+		return [expr {[dict get $counts $ms]/31250.0/$clockFactor}]
+	}
+	return [expr {$ms*1E-3/$clockFactor}]
 }
 
 
@@ -128,14 +168,30 @@ proc ::usbSerial::processResponse {} {
 		
 	#Read in all available data from the serial port
 	set incomingData [read $::portHandle]
-	
-	#Convert the data bytes into signed integers
-	if { [llength {$incomingData}] > 0 } {
-		binary scan $incomingData c* signed
-		#Convert the bytes into unsigned integers (0-255)
-		foreach byte $signed {
-			lappend ::usbSerial::receivedData [lindex $::usbSerial::cvt [expr {$byte & 255}]]
+
+	#A capture (D + 4097 bytes) arrives in pieces over a few ms.  On Windows the program is only
+	#woken on the 15.6 ms timer ticks, so the rest of it used to wait for the next tick: two ticks
+	#per capture.  Once a capture is coming, read the rest at once (at most 20 ms: the USB chip's
+	#latency timer, 16 ms by default, can hold back its last bytes).
+	if {[llength $::usbSerial::receivedData]} {
+		set first [lindex $::usbSerial::receivedData 0]
+	} elseif {![binary scan $incomingData cu first]} {
+		set first ""
+	}
+	if {$first eq "68"} {
+		set missing [expr {4098 - [llength $::usbSerial::receivedData] - [string length $incomingData]}]
+		set until [expr {[clock milliseconds] + 20}]
+		while {($missing > 0) && ([clock milliseconds] < $until)} {
+			set more [read $::portHandle $missing]
+			append incomingData $more
+			incr missing -[string length $more]
 		}
+	}
+
+	#The bytes as unsigned integers (0-255), in one step: converting them one by one took 4-5 ms of
+	#every capture
+	if {[binary scan $incomingData cu* bytes] && [llength $bytes]} {
+		lappend ::usbSerial::receivedData {*}$bytes
 	}
 	
 	#See if we have data in the buffer to process
