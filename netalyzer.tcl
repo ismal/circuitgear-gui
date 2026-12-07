@@ -322,9 +322,12 @@ proc net::toggleOpMode {} {
 		#A sweep sets AC coupling, its own ranges and sample rates and a 0 V trigger level; remember
 		#the scope's settings to put them back when returning to the oscilloscope (the trigger
 		#level comes back from the trigger cursor)
+		#The generator's amplitude too: a sweep sets the amplitude slider to its maximum and moves it
+		#to keep the signals in range, and leaving the analyzer sends the slider's value
 		if {$previousMode eq "CircuitGear"} {
 			set ::net::scopeSettingsBefore [list $vertical::couplingA $vertical::couplingB \
-				$vertical::verticalIndexA $vertical::verticalIndexB $timebase::timebaseIndex]
+				$vertical::verticalIndexA $vertical::verticalIndexB $timebase::timebaseIndex \
+				$wave::amplitude]
 		}
 		#Go away, scope
 		grid forget .scope
@@ -446,12 +449,16 @@ proc net::toggleOpMode {} {
 		#restart below: generator commands sent while a capture reply was coming in garbled it
 		#("Unknown response")
 		if {$previousMode in {Netalyzer Impedance}} {
+			#The user's amplitude from before the analyzer (a sweep left the slider at its own)
+			if {[info exists ::net::scopeSettingsBefore] && ([llength $::net::scopeSettingsBefore] > 5)} {
+				set wave::amplitude [lindex $::net::scopeSettingsBefore 5]
+			}
 			wave::resendGenerator
 		}
 		#The scope's coupling, ranges and timebase from before the network analyzer (a sweep left
 		#both channels AC coupled on its own ranges, at the sample rate of its last point)
 		if {($previousMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
-			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex
+			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex amplitude
 			unset ::net::scopeSettingsBefore
 			set vertical::verticalIndexA $indexA
 			vertical::adjustVertical .scope.verticalA A same

@@ -473,8 +473,11 @@ proc saveSettings {} {
 	set indexA $vertical::verticalIndexA
 	set indexB $vertical::verticalIndexB
 	set timebaseIndex $timebase::timebaseIndex
+	#Likewise the generator amplitude: a sweep moves the slider, the user's is kept
+	set amplitude $wave::amplitude
 	if {($::opMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
-		lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex
+		lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex savedAmplitude
+		if {$savedAmplitude ne ""} {set amplitude $savedAmplitude}
 	}
 	puts $fileId $indexA
 	puts $fileId $indexB
@@ -493,7 +496,7 @@ proc saveSettings {} {
 	puts $fileId $wave::waveFrequency
 	
 	#Save waveform generator amplitude
-	puts $fileId $wave::amplitude
+	puts $fileId $amplitude
 	
 	#Save waveform generator offset
 	puts $fileId $wave::offset

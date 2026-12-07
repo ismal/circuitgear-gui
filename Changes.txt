@@ -285,6 +285,11 @@ Settings and generator
  while the GUI kept stamping them 100 ms apart (36.5 s of recording for about 10 s).  It also
  turned the Single-Shot Reset button on in those modes.  Now neither happens there; leaving scan
  or strip mode still restarts the captures and the button as before
+-Network analyzer: the generator amplitude from before is put back on returning to the
+ oscilloscope.  A sweep sets the amplitude slider to the analyzer's maximum and moves it to keep the
+ signals in range, and returning sent the slider's value, so the generator stayed at up to 100%
+ (on the device: 10% before, 26% after a sweep).  Save Settings in the analyzer saves the user's
+ amplitude too, like the scope's ranges and timebase
 -Graticule image: colour names with a space (e.g. "slate gray" from an older color.cfg) are drawn
  again; the image put took them apart and drew nothing
 -README: screenshots of the oscilloscope, network analyzer and Distortion Analyzer
