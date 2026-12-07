@@ -229,6 +229,185 @@ proc dataText {bytes} {
 	return "$hex  \"$txt\""
 }
 
+#--- AVR assembler (the instructions patches need) -------------------------------------------------
+#
+#One instruction per line, operands separated by commas, ";" starts a comment, "name:" defines a
+#label (global: later patches can use it, see the "label" command).  Values: 0x.., decimal, 'c',
+#labels, lo8(v) / hi8(v).  Jump and call targets are byte addresses, as the disassembler prints them.
+#.dw v puts a 16-bit word.
+
+set ::labels [dict create]
+set ::asmTwo {cpc 0x0400 sbc 0x0800 add 0x0c00 cpse 0x1000 cp 0x1400 sub 0x1800 adc 0x1c00
+	and 0x2000 eor 0x2400 or 0x2800 mov 0x2c00 mul 0x9c00}
+set ::asmImm {cpi 0x3000 sbci 0x4000 subi 0x5000 ori 0x6000 andi 0x7000 ldi 0xe000}
+set ::asmFixed {nop 0x0000 ret 0x9508 reti 0x9518 cli 0x94f8 sei 0x9478 ijmp 0x9409 eijmp 0x9419
+	icall 0x9509 eicall 0x9519 sleep 0x9588 wdr 0x95a8}
+set ::asmBrbs {brcs breq brmi brvs brlt brhs brts brie}
+set ::asmBrbc {brcc brne brpl brvc brge brhc brtc brid}
+set ::asmOne {com 0x9400 neg 0x9401 swap 0x9402 inc 0x9403 asr 0x9405 lsr 0x9406 ror 0x9407 dec 0x940a}
+proc asmMnemonics {} {
+	concat [dict keys $::asmTwo] [dict keys $::asmImm] [dict keys $::asmFixed] [dict keys $::asmOne] $::asmBrbs $::asmBrbc \
+		{clr tst lsl rol push pop in out lds sts sbrc sbrs sbic sbis sbi cbi rjmp rcall jmp call .dw}
+}
+proc asmValue {tok} {
+	set tok [string trim $tok]
+	if {[regexp {^(lo8|hi8)\((.+)\)$} $tok -> f inner]} {
+		set v [asmValue $inner]
+		return [expr {$f eq "lo8" ? ($v & 255) : (($v >> 8) & 255)}]
+	}
+	if {[regexp {^0[xX][0-9A-Fa-f]+$} $tok]} {return [expr {$tok}]}
+	if {[regexp {^[0-9]+$} $tok]} {return [scan $tok %d]}
+	if {[regexp {^'(.)'$} $tok -> c]} {scan $c %c v; return $v}
+	if {[dict exists $::labels $tok]} {return [dict get $::labels $tok]}
+	error "unknown value '$tok'"
+}
+proc asmReg {tok {min 0}} {
+	if {![regexp {^[rR]([0-9]+)$} [string trim $tok] -> n] || ($n > 31) || ($n < $min)} {
+		error "'$tok' is not a register r$min-r31"
+	}
+	return [scan $n %d]
+}
+proc asmRange {what v lo hi} {
+	if {($v < $lo) || ($v > $hi)} {error "$what $v out of range $lo..$hi"}
+	return $v
+}
+proc asmSize {mn} {expr {($mn in {lds sts jmp call}) ? 4 : 2}}
+#Bytes of one instruction at byte address addr
+proc asmInsn {addr mn ops} {
+	set n [llength $ops]
+	set need [expr {$mn in [concat [dict keys $::asmFixed]] ? 0 : (($mn in {push pop clr tst lsl rol rjmp rcall jmp call .dw} || [dict exists $::asmOne $mn] || $mn in $::asmBrbs || $mn in $::asmBrbc) ? 1 : 2)}]
+	if {$n != $need} {error "$mn takes $need operand(s)"}
+	lassign $ops a b
+	set words {}
+	if {[dict exists $::asmFixed $mn]} {
+		set words [list [dict get $::asmFixed $mn]]
+	} elseif {[dict exists $::asmTwo $mn] || ($mn in {clr tst lsl rol})} {
+		set d [asmReg $a]
+		set r [expr {$mn in {clr tst lsl rol} ? $d : [asmReg $b]}]
+		set alias {clr eor tst and lsl add rol adc}
+		set base [dict get $::asmTwo [expr {[dict exists $alias $mn] ? [dict get $alias $mn] : $mn}]]
+		set words [list [expr {$base | (($r & 0x10) << 5) | ($d << 4) | ($r & 0xf)}]]
+	} elseif {[dict exists $::asmImm $mn]} {
+		set d [asmReg $a 16]
+		set K [asmRange "constant" [asmValue $b] 0 255]
+		set words [list [expr {[dict get $::asmImm $mn] | (($K & 0xf0) << 4) | (($d - 16) << 4) | ($K & 0xf)}]]
+	} elseif {[dict exists $::asmOne $mn]} {
+		set words [list [expr {[dict get $::asmOne $mn] | ([asmReg $a] << 4)}]]
+	} else {
+		switch -- $mn {
+			push {set words [list [expr {0x920f | ([asmReg $a] << 4)}]]}
+			pop  {set words [list [expr {0x900f | ([asmReg $a] << 4)}]]}
+			in {
+				set A [asmRange "I/O address" [asmValue $b] 0 63]
+				set words [list [expr {0xb000 | (($A & 0x30) << 5) | ([asmReg $a] << 4) | ($A & 0xf)}]]
+			}
+			out {
+				set A [asmRange "I/O address" [asmValue $a] 0 63]
+				set words [list [expr {0xb800 | (($A & 0x30) << 5) | ([asmReg $b] << 4) | ($A & 0xf)}]]
+			}
+			lds {set words [list [expr {0x9000 | ([asmReg $a] << 4)}] [asmRange "address" [asmValue $b] 0 0xffff]]}
+			sts {set words [list [expr {0x9200 | ([asmReg $b] << 4)}] [asmRange "address" [asmValue $a] 0 0xffff]]}
+			sbrc - sbrs {
+				set base [expr {$mn eq "sbrc" ? 0xfc00 : 0xfe00}]
+				set words [list [expr {$base | ([asmReg $a] << 4) | [asmRange "bit" [asmValue $b] 0 7]}]]
+			}
+			sbic - sbis - sbi - cbi {
+				set base [dict get {cbi 0x9800 sbic 0x9900 sbi 0x9a00 sbis 0x9b00} $mn]
+				set A [asmRange "I/O address" [asmValue $a] 0 31]
+				set words [list [expr {$base | ($A << 3) | [asmRange "bit" [asmValue $b] 0 7]}]]
+			}
+			rjmp - rcall {
+				set t [asmValue $a]
+				if {$t % 2} {error "odd target $t"}
+				set off [asmRange "$mn distance (words)" [expr {($t - $addr - 2) / 2}] -2048 2047]
+				set words [list [expr {($mn eq "rjmp" ? 0xc000 : 0xd000) | ($off & 0xfff)}]]
+			}
+			jmp - call {
+				set t [asmValue $a]
+				if {$t % 2} {error "odd target $t"}
+				set kw [asmRange "$mn target (words)" [expr {$t / 2}] 0 0x3fffff]
+				set hi [expr {$kw >> 16}]
+				set words [list [expr {($mn eq "jmp" ? 0x940c : 0x940e) | (($hi & 0x3e) << 3) | ($hi & 1)}] [expr {$kw & 0xffff}]]
+			}
+			.dw {set words [list [asmRange "word" [asmValue $a] 0 0xffff]]}
+			default {
+				if {$mn in $::asmBrbs || $mn in $::asmBrbc} {
+					set t [asmValue $a]
+					set off [asmRange "branch distance (words)" [expr {($t - $addr - 2) / 2}] -64 63]
+					set s [expr {$mn in $::asmBrbs ? [lsearch $::asmBrbs $mn] : [lsearch $::asmBrbc $mn]}]
+					set words [list [expr {($mn in $::asmBrbs ? 0xf000 : 0xf400) | (($off & 0x7f) << 3) | $s}]]
+				} else {
+					error "unknown instruction '$mn'"
+				}
+			}
+		}
+	}
+	set bytes {}
+	foreach w $words {lappend bytes [expr {$w & 255}] [expr {($w >> 8) & 255}]}
+	return $bytes
+}
+#Splits a source line into {label mnemonic operands}
+proc asmParse {line} {
+	set line [string trim [regsub {;.*$} $line ""]]
+	set label ""
+	if {[regexp {^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$} $line -> label line]} {}
+	if {$line eq ""} {return [list $label "" {}]}
+	regexp {^(\S+)\s*(.*)$} $line -> mn rest
+	set ops {}
+	if {[string trim $rest] ne ""} {set ops [lmap o [split $rest ,] {string trim $o}]}
+	return [list $label [string tolower $mn] $ops]
+}
+#Bytes of a block of source at byte address base (two passes, so labels can be used before they are defined)
+proc asmBlock {base source} {
+	set lines {}
+	set addr $base
+	foreach line [split $source \n] {
+		lassign [asmParse $line] label mn ops
+		if {$label ne ""} {
+			if {[dict exists $::labels $label]} {error "label $label defined twice"}
+			dict set ::labels $label $addr
+		}
+		if {$mn ne ""} {
+			if {$mn ni [asmMnemonics]} {error "unknown instruction '$mn' in: [string trim $line]"}
+			lappend lines [list $addr $mn $ops $line]
+			incr addr [asmSize $mn]
+		}
+	}
+	set bytes {}
+	foreach l $lines {
+		lassign $l a mn ops line
+		if {[catch {asmInsn $a $mn $ops} b]} {error "[format 0x%04X $a]: [string trim $line]: $b"}
+		lappend bytes {*}$b
+	}
+	return $bytes
+}
+#Reassembles every instruction of an image that the assembler knows, as the disassembler prints it,
+#and compares the bytes: the assembler and the disassembler against compiler output
+proc asmSelfTest {img} {
+	set top [tcl::mathfunc::max {*}[dict keys $img]]
+	set code {}
+	for {set a 0} {$a <= $top + 3} {incr a} {lappend code [expr {[dict exists $img $a] ? [dict get $img $a] : 255}]}
+	set ok 0; set bad {}; set skipped 0
+	set a 0
+	while {$a < $top} {
+		lassign [disasm $code 0 $a] text len
+		set text [regsub {\s+'.'$} $text ""]
+		lassign [asmParse $text] - mn ops
+		if {$mn in [asmMnemonics] && $mn ne ".dw"} {
+			if {[catch {asmInsn $a $mn $ops} b] || ($b ne [lrange $code $a [expr {$a+$len-1}]])} {
+				lappend bad [format "0x%04X %s -> %s" $a $text $b]
+			} else {
+				incr ok
+				dict incr ::selfTestSeen $mn
+			}
+		} else {
+			incr skipped
+		}
+		incr a $len
+	}
+	return [list $ok $skipped $bad]
+}
+
 #--- Patch lists -----------------------------------------------------------------------------------
 
 set ::base ""
@@ -283,6 +462,20 @@ proc addPatch {kind addr old new comment} {
 }
 proc cmd_code {addr old new comment} {addPatch code $addr $old $new $comment}
 proc cmd_data {addr old new comment} {addPatch data $addr $old $new $comment}
+proc cmd_asm {addr old source comment} {
+	if {![regexp {^0[xX][0-9A-Fa-f]+$} $addr]} {error "[patchFile]: address '$addr' must be hex (0x...)"}
+	if {[catch {asmBlock [scan [string range $addr 2 end] %x] $source} bytes]} {error "[patchFile]: asm at $addr: $bytes"}
+	addPatch code $addr $old [lmap b $bytes {format %02X $b}] $comment
+}
+proc cmd_label {name} {
+	if {![dict exists $::labels $name]} {error "[patchFile]: label $name not defined (yet)"}
+	format 0x%04X [dict get $::labels $name]
+}
+#The two bytes of a jump table entry (word address, low byte first) for byte address addr
+proc cmd_pmword {addr} {
+	set w [expr {$addr / 2}]
+	list [format %02X [expr {$w & 255}]] [format %02X [expr {$w >> 8}]]
+}
 proc cmd_ascii {text} {
 	set out {}
 	foreach c [split $text ""] {
@@ -302,7 +495,7 @@ proc readPatchList {file} {
 	set script [read $fd]
 	close $fd
 	set i [interp create -safe]
-	foreach c {base output include code data ascii} {interp alias $i $c {} cmd_$c}
+	foreach c {base output include code data ascii asm label pmword} {interp alias $i $c {} cmd_$c}
 	try {
 		$i eval $script
 	} finally {
@@ -316,9 +509,19 @@ proc readPatchList {file} {
 proc fail {msg} {puts stderr "ERROR: $msg\nNothing was written."; exit 1}
 
 set force [expr {"-force" in $argv}]
+#-selftest HEXFILE: reassemble every instruction of a file and compare (checks the assembler)
+if {[lindex $argv 0] eq "-selftest"} {
+	set img [readHex [lindex $argv 1]]
+	lassign [asmSelfTest $img] ok skipped bad
+	puts "[lindex $argv 1]: $ok instructions reassembled identically, [llength $bad] differ, $skipped not handled by the assembler"
+	foreach b [lrange $bad 0 19] {puts "  $b"}
+	puts "checked: [lsort [dict keys $::selfTestSeen]]"
+	puts "not in the file: [lsort [lmap m [asmMnemonics] {expr {[dict exists $::selfTestSeen $m] || $m eq ".dw" ? [continue] : $m}}]]"
+	exit [expr {[llength $bad] ? 1 : 0}]
+}
 set args [lsearch -all -inline -not -exact $argv -force]
 if {[llength $args] != 1} {
-	puts stderr "usage: tclsh tools/patch-firmware.tcl PATCHLIST \[-force\]"
+	puts stderr "usage: tclsh tools/patch-firmware.tcl PATCHLIST \[-force\]\n       tclsh tools/patch-firmware.tcl -selftest HEXFILE"
 	exit 2
 }
 set patchList [file normalize [lindex $args 0]]

@@ -126,6 +126,8 @@ namespace eval usbSerial {
 	#1 while the 'g' query waits for its answer (::usbSerial::processResponse)
 	variable patchQuery 0
 	variable patchReply ""
+	#the answer to 'j' (usbSerial::readTriggerFilter)
+	variable filterStats ""
 }
 
 # usbSerial::queryFirmwarePatch
@@ -156,6 +158,24 @@ proc usbSerial::queryFirmwarePatch {} {
 # 1 when the device's firmware has the patch with this feature word (e.g. trigfix)
 proc usbSerial::firmwareHas {feature} {
 	expr {$feature in [lrange $usbSerial::firmwarePatch 2 end]}
+}
+
+# usbSerial::readTriggerFilter
+#
+# Firmware with the trigger filter (feature trigfilter, Firmware/Mini/Device1-boffin2.patch): the
+# number of trigger edges it found contradicted by the comparator's output since the last call, at
+# the fast and at the slow sample rates, and whether the filter is off ('l') or on ('L', the default).
+# Returns {fast slow filterOff}, or "" without an answer.  For tests and diagnostics.
+proc usbSerial::readTriggerFilter {} {
+	if {![usbSerial::firmwareHas trigfilter]} {return ""}
+	set usbSerial::filterStats ""
+	sendCommand j
+	set timeoutId [after 500 {set usbSerial::filterStats timeout}]
+	vwait usbSerial::filterStats
+	after cancel $timeoutId
+	if {$usbSerial::filterStats eq "timeout"} {return ""}
+	lassign $usbSerial::filterStats fl fh sl sh flags
+	return [list [expr {$fh*256 + $fl}] [expr {$sh*256 + $sl}] [expr {$flags & 1}]]
 }
 
 # timebase::getSamplingRate
@@ -286,6 +306,14 @@ proc ::usbSerial::processResponse {} {
 			} else {
 				#Some other error message: not the answer, keep waiting
 				puts "Device: $line"
+			}
+		} "j" {
+			#Trigger filter counts (usbSerial::readTriggerFilter): j + 5 bytes
+			if {$responseLength >= 6} {
+				set usbSerial::filterStats [lrange $usbSerial::receivedData 1 5]
+				set usbSerial::receivedData [lrange $usbSerial::receivedData 6 end]
+			} else {
+				return
 			}
 		} "D" {
 			#Data from scope capture

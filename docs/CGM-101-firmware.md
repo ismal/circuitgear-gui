@@ -303,6 +303,7 @@ Changes to the firmware are made as patches to the original `Device1.hex`, not b
 | `Device1.hex` | – | the original V1.2.1 | `02965F` |
 | `Device1-trigfix.hex` | `Device1-trigfix.patch` | stuck trigger fixed (20 bytes) | `265C88` |
 | `Device1-boffin1.hex` | `Device1-boffin1.patch` | trigfix + the `g` command (46 bytes) | `5CF81B` |
+| `Device1-boffin2.hex` | `Device1-boffin2.patch` | trigfix + `g` + the wrong-slope trigger filter, experimental (396 bytes) | `8B3E1B` |
 
 All of them still answer `i` with `V1.2.1`. The GUI's version check compares that word (`firmware::checkFirmware`), so a different version would make the GUI offer the original file as an "upgrade". `g` tells them apart instead.
 
@@ -320,6 +321,17 @@ It prints every patch disassembled (old and new), and the CRC. It does not repla
 **`tools/enter-bootloader.tcl`** puts the device into its bootloader by sending only `*` and the handshake answer: no capture, trigger or timebase commands. This is for a patched firmware that hangs on something the GUI sends at connect, which would keep Help → Firmware Upgrade out of reach. Afterwards `wish tools/flash-firmware.tcl [file]` connects to the bootloader and flashes the chosen file. If no challenge comes back, or with `-test`, it sends an empty line as a wrong answer, so the firmware carries on without writing anything. This only helps while the firmware still reads commands: a firmware that hangs before that (start-up code) needs a PDI programmer.
 
 **On the tested device** (2026-12-07): `tools/enter-bootloader.tcl` put it into its bootloader (challenge `B 44 29 23`, then `b`, then `*CGM101BOOT`), and `tools/flash-firmware.tcl` flashed `Device1-boffin1.hex`. Afterwards `i` answers `V1.2.1`, `g` answers `gBOFFIN 1 trigfix`, and EEPROM 1021–1023 holds `5CF81B`. In the GUI, connect, the full command walk, a network analyzer sweep and the capture rates (58 per second at 20 µs/div) are unchanged.
+
+**Trigger filter (`Device1-boffin2.hex`, experimental).** When AC1 reports its edge, the filter reads AC1's output once and ignores the edge if the output doesn't match it. The patch list explains how it works; `l` turns it off, `L` on, and `j` reads how many edges were ignored (`usbSerial::readTriggerFilter`). Measured on the tested device (A, rising, 20 µs/, 200 µs/ and 10 ms/div, sine of about 53 and 140 mV p-p at 10 mV/div, 40 captures each), triggered captures that fired on the falling slope:
+
+| H | filter off | filter on |
+|---|---|---|
+| 5 | 191 of 240 | 128 of 240 |
+| 10 | 167 of 240 | 71 of 240 |
+| 15 | 163 of 240 | 18 of 240 |
+| 25 | 0 of 121 | 0 of 120 |
+
+It counts about one mismatching edge per capture even where every capture is right (H 25), and with the filter on hundreds to thousands per 40 captures: the comparator output flickers while the signal crosses, so one reading also throws away real edges. A filter that reads several times over a few µs is the next step.
 
 ## Clock and bandwidth (measured)
 

@@ -1,0 +1,230 @@
+# Device1-boffin2.hex: V1.2.1 + the stuck-trigger fix + 'g' + the wrong-slope trigger filter.
+# Build: tclsh tools/patch-firmware.tcl Firmware/Mini/Device1-boffin2.patch
+#
+# The wrong-slope trigger (docs/CGM-101-firmware.md, "Known problems"): with a hysteresis band of
+# H 15 or less, most triggered captures fire on the wrong slope, right when the trigger arms.  The
+# trigger is two comparators on the same input pin: AC0 arms it when the signal leaves the band on
+# the far side, AC1 fires it on the edge back through the band.  An AC1 edge right after arming that
+# the signal can't have made means a short disturbance on the comparator.  The filter checks, when
+# AC1 reports its edge, that AC1's output *now* is what that edge leads to (rising edge: 1, falling
+# edge: 0).  If not, the edge is ignored and the trigger stays armed.
+#   - fast rates (TCC0, codes 0-5): the AC1 interrupts (vectors 37 and 69) go through filt_a/filt_b
+#   - slow rates (TCD0 interrupt polls the flags, codes 6 and up): the AC1IF test calls chk_a/chk_b
+# Every contradicting edge is counted, also with the filter switched off:
+#   'j'  answers 'j' + 5 bytes: fast-rate count (low, high), slow-rate count (low, high), flags
+#        (bit 0: filter off); then sets both counts to 0
+#   'l'  filter off (the original behaviour; the counts still run)
+#   'L'  filter on (the default after power-up)
+# The counts and the flag are in GPIOR0-GPIOR4 (I/O 0x00-0x04), which the original firmware never
+# uses and which are 0 after reset.
+#
+# 'g' answers "gBOFFIN 2 trigfix trigfilter".
+
+base Device1.hex 02965F
+include Device1-trigfix.patch
+
+data 0x2598 free [ascii "gBOFFIN 2 trigfix trigfilter\n"] \
+	"the reply to 'g'"
+
+asm 0x25B6 free {
+; --- 'g': send the text above (routine 0x1A5C sends a 0-terminated string from flash)
+g_cmd:
+	ldi r24, lo8(0x2598)
+	ldi r25, hi8(0x2598)
+	rjmp 0x1A5C
+
+; --- 'j': the counts and the flags, then the counts set to 0
+; 0x1A30 sends r24 and changes only r24 and r25
+j_cmd:
+	in r23, 0x3F            ; SREG, for the interrupt flag
+	cli
+	in r18, 0x00
+	in r19, 0x01
+	in r20, 0x02
+	in r21, 0x03
+	out 0x00, r1
+	out 0x01, r1
+	out 0x02, r1
+	out 0x03, r1
+	out 0x3F, r23
+	in r22, 0x04
+	ldi r24, 'j'
+	rcall 0x1A30
+	mov r24, r18
+	rcall 0x1A30
+	mov r24, r19
+	rcall 0x1A30
+	mov r24, r20
+	rcall 0x1A30
+	mov r24, r21
+	rcall 0x1A30
+	mov r24, r22
+	rjmp 0x1A30
+
+; --- 'L' filter on, 'l' filter off
+L_cmd:
+	in r24, 0x04
+	andi r24, 0xFE
+	out 0x04, r24
+	ret
+l_cmd:
+	in r24, 0x04
+	ori r24, 0x01
+	out 0x04, r24
+	ret
+
+; --- ACA.AC1 interrupt (vector 69), before the original handler 0x0FF8
+; Only push/pop/in/out/lds/sbrs/sbrc/rjmp/jmp before SREG is saved
+filt_a:
+	push r24
+	in r24, 0x3F
+	push r24
+	lds r24, 0x0381         ; ACA.AC1CTRL: INTMODE 11 rising (bit 6 set), 10 falling
+	sbrs r24, 6
+	rjmp filt_a_fall
+	lds r24, 0x0387         ; ACA.STATUS: rising edge, AC1STATE (bit 5) must be 1 now
+	sbrs r24, 5
+	rjmp filt_a_bad
+	rjmp filt_a_ok
+filt_a_fall:
+	lds r24, 0x0387         ; falling edge: AC1STATE must be 0 now
+	sbrc r24, 5
+	rjmp filt_a_bad
+filt_a_ok:
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x0FF8
+filt_a_bad:
+	in r24, 0x00            ; count it (GPIOR1:GPIOR0)
+	subi r24, 0xFF
+	out 0x00, r24
+	in r24, 0x01
+	sbci r24, 0xFF
+	out 0x01, r24
+	in r24, 0x04            ; filter off: fire anyway
+	sbrc r24, 0
+	rjmp filt_a_ok
+	pop r24                 ; ignore it: the flag was cleared when the interrupt started, the
+	out 0x3F, r24           ; trigger stays armed for the next AC1 edge
+	pop r24
+	reti
+
+; --- ACB.AC1 interrupt (vector 37), before the original handler 0x1046
+filt_b:
+	push r24
+	in r24, 0x3F
+	push r24
+	lds r24, 0x0391         ; ACB.AC1CTRL
+	sbrs r24, 6
+	rjmp filt_b_fall
+	lds r24, 0x0397         ; ACB.STATUS
+	sbrs r24, 5
+	rjmp filt_b_bad
+	rjmp filt_b_ok
+filt_b_fall:
+	lds r24, 0x0397
+	sbrc r24, 5
+	rjmp filt_b_bad
+filt_b_ok:
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x1046
+filt_b_bad:
+	in r24, 0x00
+	subi r24, 0xFF
+	out 0x00, r24
+	in r24, 0x01
+	sbci r24, 0xFF
+	out 0x01, r24
+	in r24, 0x04
+	sbrc r24, 0
+	rjmp filt_b_ok
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- Slow rates: the TCD0 interrupt reads ACx.STATUS and fires when AC1IF (bit 1) is set.
+; chk_a/chk_b replace that read: r24 = STATUS, with bit 1 cleared (and the hardware flag cleared)
+; for an edge to ignore.  The interrupt has saved SREG and r25; only r24 and r25 are used.
+chk_a:
+	lds r24, 0x0387
+	sbrs r24, 1             ; no edge since arming: as before
+	ret
+	push r25
+	lds r25, 0x0381
+	sbrs r25, 6
+	rjmp chk_a_fall
+	sbrs r24, 5             ; rising edge: output must be 1
+	rjmp chk_a_bad
+	rjmp chk_a_ok
+chk_a_fall:
+	sbrc r24, 5             ; falling edge: output must be 0
+	rjmp chk_a_bad
+chk_a_ok:
+	pop r25
+	ret
+chk_a_bad:
+	in r25, 0x02            ; count it (GPIOR3:GPIOR2)
+	subi r25, 0xFF
+	out 0x02, r25
+	in r25, 0x03
+	sbci r25, 0xFF
+	out 0x03, r25
+	in r25, 0x04            ; filter off: report the edge
+	sbrc r25, 0
+	rjmp chk_a_ok
+	ldi r25, 0x02           ; clear AC1IF (write 1)
+	sts 0x0387, r25
+	andi r24, 0xFD          ; and report no edge
+	rjmp chk_a_ok
+
+chk_b:
+	lds r24, 0x0397
+	sbrs r24, 1
+	ret
+	push r25
+	lds r25, 0x0391
+	sbrs r25, 6
+	rjmp chk_b_fall
+	sbrs r24, 5
+	rjmp chk_b_bad
+	rjmp chk_b_ok
+chk_b_fall:
+	sbrc r24, 5
+	rjmp chk_b_bad
+chk_b_ok:
+	pop r25
+	ret
+chk_b_bad:
+	in r25, 0x02
+	subi r25, 0xFF
+	out 0x02, r25
+	in r25, 0x03
+	sbci r25, 0xFF
+	out 0x03, r25
+	in r25, 0x04
+	sbrc r25, 0
+	rjmp chk_b_ok
+	ldi r25, 0x02
+	sts 0x0397, r25
+	andi r24, 0xFD
+	rjmp chk_b_ok
+} "commands g, j, L, l; the trigger filter"
+
+# Command jump table (0x232: one word address per first character from '*' to 's'); these four
+# pointed to the "Unknown command" reply at 0x24B8 (word 0x125C)
+data 0x02AC {5C 12} [pmword [label g_cmd]] "table entry 'g' (0x67)"
+data 0x02B2 {5C 12} [pmword [label j_cmd]] "table entry 'j' (0x6A)"
+data 0x0276 {5C 12} [pmword [label L_cmd]] "table entry 'L' (0x4C)"
+data 0x02B6 {5C 12} [pmword [label l_cmd]] "table entry 'l' (0x6C)"
+
+# Interrupt vectors: rjmp to the handler + nop -> jmp to the filter
+asm 0x0094 {D8 C7 00 00} {jmp filt_b} "vector 37, ACB.AC1 (trigger on channel A): was rjmp 0x1046 / nop"
+asm 0x0114 {71 C7 00 00} {jmp filt_a} "vector 69, ACA.AC1 (trigger on channel B): was rjmp 0x0FF8 / nop"
+
+# Slow rates, in the TCD0 interrupt (state 4, armed): "lds r24,ACx.STATUS / sbrs r24,1 / rjmp ..."
+asm 0x14D0 {80 91 87 03} {call chk_a} "slow-rate fire test, ACA: was lds r24,0x0387"
+asm 0x14E4 {80 91 97 03} {call chk_b} "slow-rate fire test, ACB: was lds r24,0x0397"
