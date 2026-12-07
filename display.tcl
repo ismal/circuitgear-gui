@@ -445,6 +445,11 @@ proc display::drawAxes {} {
 	set xc [expr {$x0+$w/2.0}]; set yc [expr {$y0+$h/2.0}]
 	#Tick length: on each side of the centre lines, and inward from the edges
 	set tick [expr {max(3, round($h/100.0))}]
+	#Centre lines and ticks in the border colour, unless that can't be told from the background (a
+	#color.cfg saved by an older version often has border = background, when the border colour drew
+	#only the border): then in the grid colour, or failing that black or white
+	set cx [display::visibleColor $display::axisColor $display::xGridColor]
+	set cy [display::visibleColor $display::axisColor $display::yGridColor]
 
 	#Vertical division lines, the vertical centre line and the ticks along the time axis
 	$displayPath delete xAxisGrid
@@ -458,14 +463,14 @@ proc display::drawAxes {} {
 		}
 		$displayPath create line $xc $y0 $xc $y1	\
 			-tag xAxisGrid	\
-			-fill $display::axisColor
+			-fill $cx
 		for {set i 1} {$i < 50} {incr i} {
 			if {$i % 5 == 0} continue
 			set x [expr {$x0 + $w/50.0*$i}]
 			foreach {ya yb} [list [expr {$yc-$tick}] [expr {$yc+$tick+1}] $y0 [expr {$y0+$tick}] $y1 [expr {$y1-$tick}]] {
 				$displayPath create line $x $ya $x $yb	\
 					-tag xAxisGrid	\
-					-fill $display::axisColor
+					-fill $cx
 			}
 		}
 	}
@@ -482,14 +487,14 @@ proc display::drawAxes {} {
 		}
 		$displayPath create line $x0 $yc $x1 $yc	\
 			-tag yAxisGrid	\
-			-fill $display::axisColor
+			-fill $cy
 		for {set i 1} {$i < 50} {incr i} {
 			if {$i % 5 == 0} continue
 			set y [expr {$y0 + $h/50.0*$i}]
 			foreach {xa xb} [list [expr {$xc-$tick}] [expr {$xc+$tick+1}] $x0 [expr {$x0+$tick}] $x1 [expr {$x1-$tick}]] {
 				$displayPath create line $xa $y $xb $y	\
 					-tag yAxisGrid	\
-					-fill $display::axisColor
+					-fill $cy
 			}
 		}
 	}
@@ -1090,6 +1095,26 @@ proc display::xAxisLabels {} {
 			-fill [display::labelColor]	\
 			-tag xAxisLabels
 	}
+}
+
+# display::visibleColor
+#
+# $color if it shows on the display background, else $fallback if that does, else black or white.
+proc display::visibleColor {color fallback} {
+	foreach c [list $color $fallback] {
+		if {![display::sameAsBackground $c]} {return $c}
+	}
+	return [display::labelColor]
+}
+
+# 1 when the colour can't be told from the display background (R, G and B each within 24 of 255),
+# or is not a valid colour
+proc display::sameAsBackground {color} {
+	if {[catch {winfo rgb . $color} a] || [catch {winfo rgb . $display::backgroundColor} b]} {return 1}
+	foreach x $a y $b {
+		if {abs($x-$y) > 24*257} {return 0}
+	}
+	return 1
 }
 
 # display::labelColor
@@ -1770,6 +1795,8 @@ proc display::showColorOptions {} {
 			set newColor [tk_chooseColor]
 			if {$newColor != ""} {
 				display::applyBackground $newColor
+				#The centre lines' colour depends on the background (display::visibleColor)
+				display::drawAxes
 				.color.colors.backgroundButton configure -background $newColor
 			}
 		}
@@ -1805,7 +1832,7 @@ proc display::showColorOptions {} {
 		}
 	
 	#Scope Border
-	label .color.colors.borderLabel -text "Scope Border"
+	label .color.colors.borderLabel -text "Border, Centre Lines"
 	button .color.colors.borderButton	\
 		-background $display::axisColor	\
 		-width 2	\

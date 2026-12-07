@@ -1,0 +1,3 @@
+# Firmware files are checked out with CRLF line endings on every system, as Syscomp ships them
+# (tools/patch-firmware.tcl also accepts LF).
+*.hex text eol=crlf

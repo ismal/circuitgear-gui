@@ -251,14 +251,23 @@ proc initializeCGR {} {
 	#Frequency: the default on the first connection; after a reconnect (the device restarts with
 	#its own default) re-send the frequency the GUI shows.  "freqSlider set" alone sent nothing
 	#when the slider was already there, e.g. after a typed frequency or Load Settings.
-	if {![info exists ::waveFrequencyInitialized]} {
+	set reconnect [info exists ::waveFrequencyInitialized]
+	if {!$reconnect} {
 		set ::waveFrequencyInitialized 1
 		$wavePath.freq.freqSlider set 171
 		update idletasks
 	}
+	set shownWaveform $wave::currentWaveform
 	wave::sendFrequency $wave::waveFrequency
 	$wavePath.wave.sine invoke
 	$wavePath.wave.sine invoke
+	#After a reconnect, the waveform the generator window showed (e.g. a Precise Sine table, which
+	#the device has lost): forcing the built-in sine at the precise frequency spoiled THD
+	#measurements without any sign of it
+	if {$reconnect && ($shownWaveform ne "sine")} {
+		set wave::currentWaveform $shownWaveform
+		wave::resendGenerator
+	}
 
 	#Digital outputs and pulse output as the GUI shows them (they were only sent when clicked,
 	#so after a reconnect or Load Settings the device kept its defaults)

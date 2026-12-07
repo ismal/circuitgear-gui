@@ -63,8 +63,9 @@ proc readHex {file} {
 	return $img
 }
 
-#Hex text: 16-byte records on 16-byte boundaries (as the Syscomp files), split where flash is unused
-proc hexText {img} {
+#Hex text: 16-byte records on 16-byte boundaries (as the Syscomp files), split where flash is unused.
+#Lines end with eol: the base file's line ending, so the tool works on CRLF and LF checkouts alike.
+proc hexText {img {eol \r\n}} {
 	set lines {}
 	set addrs [lsort -integer [dict keys $img]]
 	set i 0
@@ -85,7 +86,7 @@ proc hexText {img} {
 		lappend lines ":[join [lmap b $rec {format %02X $b}] {}]"
 	}
 	lappend lines ":00000001FF"
-	return "[join $lines \r\n]\r\n"
+	return "[join $lines $eol]$eol"
 }
 
 #CRC as firmware::calculateCRC: 128 KB of flash (unused bytes 0xFF), 24-bit, over 16-bit words
@@ -528,6 +529,7 @@ set patchList [file normalize [lindex $args 0]]
 if {[catch {readPatchList $patchList} msg]} {fail $msg}
 if {$::base eq ""} {fail "$patchList has no base command"}
 if {$::output eq ""} {set ::output "[file rootname $patchList].hex"}
+if {[file normalize $::output] eq [file normalize $::base]} {fail "the output file is the base file $::base"}
 puts "Patch list: $patchList"
 
 #1. The base file, and that this writer reproduces it
@@ -535,7 +537,9 @@ if {[catch {readHex $::base} img]} {fail $img}
 set crc [firmwareCRC $img]
 if {$crc != $::baseCRC} {fail [format "%s has CRC %06X, the patch list was made for %06X" $::base $crc $::baseCRC]}
 set fd [open $::base rb]; set baseText [read $fd]; close $fd
-if {[hexText $img] ne $baseText} {fail "this tool doesn't reproduce $::base byte for byte"}
+#CRLF as in the Syscomp files, or LF (a checkout without CRLF conversion)
+set eol [expr {[string first \r\n $baseText] >= 0 ? "\r\n" : "\n"}]
+if {[hexText $img $eol] ne $baseText} {fail "this tool doesn't reproduce $::base byte for byte"}
 puts [format "Base: %s, %d bytes at 0x%04X-0x%04X, CRC %06X (as expected)" [file tail $::base] [dict size $img] \
 	[tcl::mathfunc::min {*}[dict keys $img]] [tcl::mathfunc::max {*}[dict keys $img]] $crc]
 
@@ -548,7 +552,7 @@ foreach p $::patches {
 		set x [expr {$a+$k}]
 		if {[dict exists $used $x]} {fail [format "patches at 0x%04X and 0x%04X overlap at 0x%04X" [dict get $used $x] $a $x]}
 		dict set used $x $a
-		if {$x >= 0x20000} {fail [format "0x%04X is outside the 128 KB application section" $x]}
+		if {$x >= 0x10000} {fail [format "0x%04X is above 64 KB: this tool writes no extended address records" $x]}
 		if {[dict get $p old] eq "free"} {
 			if {[dict exists $img $x]} {fail [format "0x%04X is not free: the base file has 0x%02X there" $x [dict get $img $x]]}
 		} else {
@@ -565,7 +569,7 @@ foreach p $::patches {
 	set a [dict get $p addr]
 	foreach b [dict get $p new] {dict set new $a $b; incr a}
 }
-set text [hexText $new]
+set text [hexText $new $eol]
 set tmp "$::output.tmp"
 set fd [open $tmp wb]; puts -nonewline $fd $text; close $fd
 if {[catch {readHex $tmp} again]} {file delete $tmp; fail "the written file doesn't read back: $again"}
@@ -610,7 +614,8 @@ puts [format "%d bytes differ from %s.  Program now ends at 0x%04X.  CRC %06X." 
 #5. Write (an existing different file only with -force: it may be the one on the device)
 if {[file exists $::output]} {
 	set fd [open $::output rb]; set old [read $fd]; close $fd
-	if {$old eq $text} {
+	#The same records with other line endings count as identical
+	if {[string map {\r\n \n} $old] eq [string map {\r\n \n} $text]} {
 		puts "[file tail $::output]: already identical, not rewritten."
 		exit 0
 	}

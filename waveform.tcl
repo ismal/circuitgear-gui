@@ -967,14 +967,17 @@ proc wave::preciseTable {k band} {
 	return [list [file join $wave::preciseDir "sine-rounded.dat"] 127 $inBand]
 }
 
-# Harmonic distortion of a 256-entry table over harmonics 2..K (dB, ideal converter), or ""
+# Harmonic distortion of a 256-entry table over output harmonics 2..K (dB, ideal converter), or "".
+# The converter holds each entry for 1/256 of a period, so output harmonic m is the table's
+# harmonic (m mod 256) times sinc(m/256): above 128 come the images of the table's spectrum, first
+# of all the fundamental's own at 255 and 257 (about -48 dBc), which count once the band reaches them.
 proc wave::tableTHD {file K} {
 	if {[catch {open $file r} ch]} {return ""}
 	set tab [string trim [read $ch]]; close $ch
 	if {[llength $tab] != 256} {return ""}
 	set pi [expr {acos(-1)}]
-	set sum 0.0
-	for {set k 1} {$k <= min($K, 127)} {incr k} {
+	#|T(j)|^2 for j = 0..128; a real table has |T(256-j)| = |T(j)|
+	for {set k 0} {$k <= 128} {incr k} {
 		set re 0.0; set im 0.0
 		set n 0
 		foreach v $tab {
@@ -982,7 +985,15 @@ proc wave::tableTHD {file K} {
 			set im [expr {$im - $v*sin(2*$pi*$k*$n/256.0)}]
 			incr n
 		}
-		if {$k == 1} {set fund [expr {$re*$re + $im*$im}]} else {set sum [expr {$sum + $re*$re + $im*$im}]}
+		set P($k) [expr {$re*$re + $im*$im}]
+	}
+	set sum 0.0
+	for {set m 1} {$m <= $K} {incr m} {
+		set j [expr {$m % 256}]
+		if {$j > 128} {set j [expr {256 - $j}]}
+		set x [expr {$pi*$m/256.0}]
+		set p [expr {$P($j)*pow(sin($x)/$x, 2)}]
+		if {$m == 1} {set fund $p} else {set sum [expr {$sum + $p}]}
 	}
 	if {$sum <= 0} {return "below -200"}
 	format %.0f [expr {10*log10($sum/$fund)}]
@@ -1047,8 +1058,8 @@ proc wave::preciseSine {} {
 # What the chosen frequency and bandwidth give: the table and its distortion in the band
 proc wave::preciseInfo {} {
 	set band $wave::preciseBand
-	if {![string is double -strict $band] || $band <= 0} {
-		set wave::preciseText "Bandwidth: a number of Hz"
+	if {![wave::validBand $band]} {
+		set wave::preciseText "Bandwidth: a number of Hz,\nup to 1000000"
 		return
 	}
 	lassign [wave::preciseTable $wave::preciseK $band] file clean inBand
@@ -1062,7 +1073,17 @@ proc wave::preciseInfo {} {
 		set wave::preciseText "Table [file tail $file] is missing or not 256 values"
 		return
 	}
-	set wave::preciseText "Harmonics 2 to $inBand are in the band.\nTable: [file tail $file]\nTable THD in the band: $thd dB\n(ideal converter; the generator's own\nconverter adds to this)"
+	set images ""
+	if {$inBand >= 255} {
+		#From harmonic 255 on the table's step images are in the band and dominate the figure
+		set images "\nincl. the step images at 255f and 257f\n(about -48 dBc; no table removes them)"
+	}
+	set wave::preciseText "Harmonics 2 to $inBand are in the band.\nTable: [file tail $file]\nTable THD in the band: $thd dB$images\n(ideal converter; the generator's own\nconverter adds to this)"
+}
+
+# A usable analyser bandwidth: a finite number of Hz, at most 1 MHz ("Inf" passes string is double)
+proc wave::validBand {band} {
+	expr {[string is double -strict $band] && ($band > 0) && ($band <= 1e6)}
 }
 
 proc wave::loadPreciseSine {} {
@@ -1071,8 +1092,15 @@ proc wave::loadPreciseSine {} {
 			-message "No device is connected.\nConnect with Hardware > Connect... and try again."
 		return
 	}
+	#The network analyzer drives the generator itself (and hides the generator window): a table and
+	#frequency sent during a sweep would put a point at the wrong frequency
+	if {$::opMode ne "CircuitGear"} {
+		tk_messageBox -parent .preciseSine -icon warning -title "Precise Sine" -type ok	\
+			-message "The network analyzer is using the generator.\nGo back to the oscilloscope and try again."
+		return
+	}
 	set band $wave::preciseBand
-	if {![string is double -strict $band] || $band <= 0} {return}
+	if {![wave::validBand $band]} {return}
 	set file [lindex [wave::preciseTable $wave::preciseK $band] 0]
 	if {![wave::programWaveform $file]} {return}
 	#The frequency as the display shows it; wave::sendFrequency turns it into the exact word 2^k

@@ -75,6 +75,24 @@ proc persist::updatePersist {plotDataA plotDataB} {
 	persist::plotPersist
 }
 
+# persist::fadeColor
+#
+# The colour of the persisted trace number $age (0 = oldest) of $count: the channel colour mixed
+# with the background, the oldest closest to the background.  (It used to go from white to red for
+# A and from white-cyan to blue for B, which only looked right on a white background with red/blue
+# traces: on a dark screen the oldest trace was the brightest.)
+proc persist::fadeColor {color age count} {
+	if {[catch {winfo rgb . $color} fg] || [catch {winfo rgb . $display::backgroundColor} bg]} {
+		return $color
+	}
+	set w [expr {($age+1.0)/($count+1.0)}]
+	set hex "#"
+	foreach f $fg b $bg {
+		append hex [format %02x [expr {round(($w*$f + (1.0-$w)*$b)/257.0)}]]
+	}
+	return $hex
+}
+
 # persist::plotPersist
 #
 # Draws the last 4, 8 or 16 traces, fading out
@@ -84,32 +102,19 @@ proc persist::plotPersist {} {
 
 	$scopePath.display delete persistA
 	$scopePath.display delete persistB
-	
-	if {$vertical::enableA} {
-		set i 15
-		foreach oldWaveform $persist::chA {
-			set hexColor [format %x $i]
-			set fillColor "#FF$hexColor$hexColor$hexColor$hexColor"
-			$scopePath.display create line	\
-				$oldWaveform	\
-				-tag persistA	\
-				-fill $fillColor
-			set i [expr {$i-16/$persist::levelsOfPersistence}]
-		}
-	}
 
-	if {$vertical::enableB} {
-		set i 15
-		foreach oldWaveform $persist::chB {
-			set hexColor [format %x $i]
-			set traceColor "#00" 
-			append traceColor $hexColor $hexColor "FF"
-			
+	foreach ch {A B} enable [list $vertical::enableA $vertical::enableB]	\
+			traces [list $persist::chA $persist::chB]	\
+			color [list $display::channelAColor $display::channelBColor] {
+		if {!$enable} continue
+		set count [llength $traces]
+		set age 0
+		foreach oldWaveform $traces {
 			$scopePath.display create line	\
 				$oldWaveform	\
-				-tag persistB	\
-				-fill $traceColor
-			set i [expr {$i-16/$persist::levelsOfPersistence}]
+				-tag persist$ch	\
+				-fill [persist::fadeColor $color $age $count]
+			incr age
 		}
 	}
 

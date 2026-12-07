@@ -135,6 +135,12 @@ CGM-101 firmware (optional)
 -Infinite persistence no longer hides the graticule after a grid or colour change
 -XY mode uses the same pixels per division on both axes, so equal V/div draws a circle as a
  circle in the 4:3 plot area (channel A at +-5 divisions spans 3/4 of the width)
+-The ground marker's voltage readout is white on a dark background (it was always black)
+-Persistence 4/8/16 fades each channel's own colour into the background, the oldest trace
+ dimmest (it went from white to red/blue, so on a dark screen the oldest trace was the brightest)
+-The centre lines and ticks use the border colour ("Border, Centre Lines" in the colour dialog),
+ or the grid colour when the border colour can't be told from the background: a color.cfg saved
+ by an older version often has a border colour equal to the background
 
 Offset calibration
 -Auto-Calibrate can be cancelled, stops when no capture arrives, and restores the previous offsets when cancelled
@@ -192,7 +198,11 @@ Settings and generator
  converter).  Loaded into working memory like Load Custom, never saved in the device.  Measured
  with the scope at 868 Hz: odd harmonics 3-23 at -64 dB, against -55 dB for the built-in sine.
  Any frequency typed or restored that shows as one of these gets the exact word (868.1 Hz was
- rounded to 4097 instead of 4096)
+ rounded to 4097 instead of 4096).  Its THD figure counts the step images (255f, 257f, ... about
+ -48 dBc) once the band reaches them: at 27 Hz with a 20 kHz band it showed -50 dB, now -43 dB.
+ Load is refused while the network analyzer uses the generator
+-A reconnect sends the waveform the generator window shows (a Precise Sine or Load Custom table
+ is uploaded again) instead of switching to the built-in sine at the same frequency
 -WaveMaker: fixed errors when reopened and when loading a file that is not a picture
 -stub.tcl works when the program is started from another folder
 

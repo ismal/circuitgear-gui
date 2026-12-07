@@ -684,7 +684,7 @@ proc cursor::moveChAGnd { yPos } {
 	$displayPath delete chAValue
 	$displayPath create text	\
 		[expr {$display::xAxisStart+30}] [expr {$cursor::chAGndPos - 5}]	\
-		-fill black	\
+		-fill [display::labelColor]	\
 		-tag chAValue	\
 		-text $voltage	\
 		-font {-weight bold -size -14}
@@ -795,7 +795,7 @@ proc cursor::moveChBGnd { yPos } {
 	$displayPath delete chBValue
 	$displayPath create text	\
 		[expr {$display::xAxisStart+30}] [expr {$cursor::chBGndPos - 5}]	\
-		-fill black	\
+		-fill [display::labelColor]	\
 		-tag chBValue	\
 		-text $voltage	\
 		-font {-weight bold -size -14}
