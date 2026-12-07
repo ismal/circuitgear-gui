@@ -55,6 +55,10 @@ Oscilloscope
 -View -> Sin(x)/x Interpolation draws the curve the samples define instead of straight lines between
  them, when the samples are more than 2 pixels apart.  A 300 kHz sine at 1 MS/s: 20% off a sine
  without, 1.8% with.  It replaces the old experimental cubic interpolation, which was hidden.
+ The setting is kept for the next start (view.cfg).  The math trace (Tools -> Math Toolbox) is
+ interpolated too; A and B are interpolated before they are combined, which Multiply needs
+-With straight lines between the samples, the first piece of each trace at the left edge was
+ extrapolated from two samples off the screen, so at the fast timebases it started at a wrong value
 -The CGM-101's stuck trigger (after Manual Trigger, or a rate change left idle) is detected and undone without unplugging; the stale capture it sends is not shown
 
 Above 200 kHz (CGM-101)

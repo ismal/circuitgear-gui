@@ -932,8 +932,9 @@ if {$osType == "windows"} {
 	-command display::toggleXYMode
 #Cursors
 cursor::addCursorMenu
-#Sin(x)/x interpolation of the traces (interpolation.tcl); off at start
-set ::interpEnable 0
+#Sin(x)/x interpolation of the traces (interpolation.tcl); the last setting is kept in view.cfg
+#(display::interpolationChanged writes it), off without that file
+set ::interpEnable [display::loadViewSettings]
 .menubar.scopeView.viewMenu add separator
 .menubar.scopeView.viewMenu add check	\
 	-label "Sin(x)/x Interpolation"	\

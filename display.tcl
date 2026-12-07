@@ -601,7 +601,9 @@ proc display::plotData {} {
 	if {!$interpolated} {
 
 	#Calculate the index of the sample that should appear immediately to the right of the left border
-	set leftBorderSample [expr {round(floor($triggerSample-($display::xAxisEnd-$display::xAxisStart)*$cursor::timeRatio*$pixelTime/($timebase::sampleIncrement*$samplePeriod)))}]
+	#(ceil: floor gave the sample left of it, so the border point was extrapolated from two samples
+	#off the screen, and the trace started at a wrong value when the samples are far apart)
+	set leftBorderSample [expr {int(ceil($triggerSample-($display::xAxisEnd-$display::xAxisStart)*$cursor::timeRatio*$pixelTime/($timebase::sampleIncrement*$samplePeriod)))}]
 		
 	if {$leftBorderSample > 0} {
 		#Straight-line interpolation to determine the position of the last samples on the right border of the display
@@ -713,14 +715,52 @@ proc display::plotData {} {
 
 # display::interpolationChanged
 #
-# View -> Sin(x)/x Interpolation: draw the current capture again (a stopped Single-Shot capture
-# would otherwise keep the old trace) and restart the average, whose grid follows the point spacing
+# View -> Sin(x)/x Interpolation: draw the current capture and math trace again (a stopped
+# Single-Shot capture would otherwise keep the old trace), restart the average, whose grid follows
+# the point spacing, and remember the setting for the next start (view.cfg)
 proc display::interpolationChanged {} {
 	set average::averageStale 1
 	if {($display::displayMode ne "strip") && ($::opMode eq "CircuitGear") && ($timebase::timebaseMode eq "normal")
 			&& ([llength [lindex $scope::scopeData 0]] > 1)} {
 		catch {display::plotData}
+		catch {math::updateMath}
 	}
+	display::saveViewSettings
+}
+
+# display::saveViewSettings
+#
+# Writes the View menu settings kept between sessions to view.cfg, next to color.cfg:
+# lines of "name value".  An unwritable file only gives a console message.
+proc display::saveViewSettings {} {
+	if {[catch {
+		set fileId [open view.cfg w]
+		puts $fileId "interpolation [expr {$::interpEnable ? 1 : 0}]"
+		close $fileId
+	} msg]} {
+		puts "Unable to save view.cfg: $msg"
+	}
+}
+
+# display::loadViewSettings
+#
+# Reads view.cfg (see saveViewSettings) at startup; returns the Sin(x)/x Interpolation setting,
+# 0 without the file or with a value other than 0 or 1
+proc display::loadViewSettings {} {
+	set interp 0
+	if {![catch {open view.cfg r} fileId]} {
+		while {[gets $fileId line] >= 0} {
+			if {[string is list $line] && ([llength $line] == 2) && ([lindex $line 0] eq "interpolation")} {
+				if {[lindex $line 1] in {0 1}} {
+					set interp [lindex $line 1]
+				} else {
+					puts "view.cfg: ignoring \"$line\""
+				}
+			}
+		}
+		close $fileId
+	}
+	return $interp
 }
 
 # display::sampleMapping

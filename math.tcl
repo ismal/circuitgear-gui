@@ -187,6 +187,34 @@ proc math::updateMath {} {
 	lassign [display::sampleMapping] x0 dx
 	set displayHeight [expr {$display::yAxisEnd-$display::yAxisStart}]
 	set plotData {}
+
+	#Sin(x)/x interpolation, as display::plotData does for A and B (same condition, same points).
+	#A and B are interpolated and then combined, not the math samples: for Multiply the product
+	#has up to twice the bandwidth of A and B and its samples alone can't define the curve.
+	if {$::interpEnable && ($dx > 2.0) && ([llength $voltageA] > 1) && ([llength $voltageA] == [llength $voltageB])} {
+		set tFrom [expr {max(0.0, ($display::xAxisStart-$x0)/$dx)}]
+		set tTo [expr {min([llength $voltageA]-1.0, ($display::xAxisEnd-$x0)/$dx)}]
+		if {$tTo > $tFrom} {
+			set L [expr {min(16, int(ceil($dx/2.0)))}]
+			lassign [interpolation::points [list $voltageA $voltageB] $tFrom $tTo $L] ts values
+			lassign $values valuesA valuesB
+			foreach t $ts vA $valuesA vB $valuesB {
+				switch $math::mathMode {
+					"add" {set voltage [expr {$vA + $vB}]}
+					"subtract" {set voltage [expr {$vA - $vB}]}
+					"multiply" {set voltage [expr {$vA * $vB}]}
+				}
+				lappend plotData [expr {$x0 + $t*$dx}] \
+					[expr {$displayHeight/2.0+$display::yAxisStart-$displayHeight*($voltage/(10*$math::verticalBoxM))}]
+			}
+		}
+		if {[llength $plotData] >= 4} {
+			$scopePath.display create line $plotData -tag math -fill violet
+		}
+		return
+	}
+
+
 	set prevX ""
 	set prevY ""
 	set i 0
