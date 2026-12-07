@@ -98,8 +98,8 @@ CGM-101 firmware (optional)
  "gBOFFIN 1 trigfix"); all patched files still report V1.2.1, which the version check needs.
  The GUI asks at connect and shows the patches in Help -> About ("none reported" for the
  original firmware, which answers 'g' with an error).  Flashed on the tested device through
- tools/enter-bootloader.tcl and tools/flash-firmware.tcl (now its default file); connect, the
- command walk, network analyzer and capture rates tested on it
+ tools/enter-bootloader.tcl and tools/flash-firmware.tcl; connect, the command walk, network
+ analyzer and capture rates tested on it
 -tools/patch-firmware.tcl builds a patched firmware file from Device1.hex and a patch list
  (Firmware/Mini/*.patch).  It checks the base file's CRC and every byte it replaces, writes
  nothing on any mismatch, and lists the changes disassembled.  It rebuilds Device1-trigfix.hex
@@ -124,6 +124,32 @@ CGM-101 firmware (optional)
  record jumped by one sample period shortly before the trigger point: invisible on the screen, but
  -39 dBc sidebands next to a sine in a spectrum and a wrong second harmonic.  Flashed and tested on
  the device: no jump left at 52 and 26 kS/s ('g' feature word "slipfix")
+-Firmware/Mini/Device1-boffin6.hex (flashed and tested on the device, see below): boffin5 with
+ quiet arming read once per capture (a switch between arming and firing no longer mixes both
+ ways), no comparator interrupt set up in External trigger mode, the trigger comparator turned
+ off once a quiet-armed capture has fired, and blanking ('K') measured on a timer from the arming
+ instead of a busy wait in the slow-rate sampling interrupt.  The diagnostics are off until the
+ first 'j', which reads all counters at one moment and clears them; with them and every switch off
+ the trigger interrupts go straight to the original code, so the trigger fires as early as with
+ trigfix (boffin3-5 added about 1.7 us) ('g' feature word "quietlatch").  Tested: quiet arming
+ toggled while a capture waits (without the GUI's new request) gives the next capture after 20 ms
+ (boffin4/5: 4 s); External with quiet arming on and off keeps capturing; blanking at 1 ms/div on a
+ 5 kHz sine ignores the edge 97 us after arming and fires on the next one (294 us), and with up to
+ 250 us of blanking no sample goes missing (check-slow-timing: 0.06-0.20 samples)
+-tools/flash-firmware.tcl has no default file any more: without one it lists Firmware/Mini/*.hex.
+ It warns before flashing an older patch level than the device runs, or a file it doesn't know
+-tools/patch-firmware.tcl: Firmware/Mini/*.hex are kept with CRLF line ends (.gitattributes) and
+ written with the base file's line ends; it refuses an output equal to the base file, writes to a
+ temporary file and renames it only after reading it back, and checks every branch, jump and skip
+ into or out of patched code (target inside the image, programmed, on an instruction start; no skip
+ over the first word of a patch).  The assembler handles 'c' character literals, and -selftest
+ also assembles 55 single instructions against known words and rejects 17 bad ones
+-tools/enter-bootloader.tcl accepts the port name in any case (com8)
+-tools/check-slow-timing.tcl: regression test for the slow-rate missing sample (generator to
+ channel A): fits a sine to each capture at 1 and 2 ms/div and looks for a time step around the
+ trigger point.  boffin5 passes (0.15-0.17 samples; a missing sample gives 0.5-1)
+-A late answer to the 'g' query at connect (after its 500 ms) is still taken for 3 s, so a slow
+ device doesn't lose its patch features, and the answer is not reported as an unknown reply
 -Trigger panel: a "Quiet arming" tick box, shown only when the firmware has it (boffin4 and later,
  feature word trigquiet); off by default, sent again at every connect.  It stops the wrong-slope
  trigger for fast signals (20 kHz, H 10-15: 0-4 of 30 captures instead of about 25), not for slow
@@ -190,17 +216,23 @@ Settings and generator
 -The Oscilloscope button in oscilloscope mode no longer resets the trigger to Auto
 -Waveform buttons are disabled during an upload
 -Precise Sine (CGM-101): a sine for distortion (THD) measurements.  The dialog offers the
- frequencies whose frequency word is a power of two (868.1 Hz, 1736.1 Hz, ... with calibration 1),
- where every table entry lasts equally long, so the 8-bit steps add only exact harmonics; it loads
- a half-wave symmetric table (no even harmonics from the table) whose odd harmonics inside the
- analyser's bandwidth are as small as 8 bits allow (Example Waveforms/Mini/Precise Sine, built by
- tools/sine-table.tcl; e.g. -71 dB to harmonic 23 against -59 dB for a rounded sine, ideal
- converter).  Loaded into working memory like Load Custom, never saved in the device.  Measured
- with the scope at 868 Hz: odd harmonics 3-23 at -64 dB, against -55 dB for the built-in sine.
- Any frequency typed or restored that shows as one of these gets the exact word (868.1 Hz was
- rounded to 4097 instead of 4096).  Its THD figure counts the step images (255f, 257f, ... about
- -48 dBc) once the band reaches them: at 27 Hz with a 20 kHz band it showed -50 dB, now -43 dB.
- Load is refused while the network analyzer uses the generator
+ frequencies whose frequency word is a power of two (867.9 Hz, 1735.9 Hz, ... with frequency
+ calibration 1; they follow the calibration, e.g. 898.5 Hz with 0.966), where every table entry
+ lasts equally long, so the 8-bit steps add only exact harmonics; it loads a half-wave symmetric
+ table (no even harmonics from the table) whose odd harmonics inside the analyser's bandwidth are
+ as small as 8 bits allow (Example Waveforms/Mini/Precise Sine, built by tools/sine-table.tcl;
+ e.g. -71 dB to harmonic 23 against -59 dB for a rounded sine, ideal converter).  Loaded into
+ working memory like Load Custom, never saved in the device.  Measured with the scope at the 2^12
+ step (901 Hz on the tested unit): odd harmonics 3-23 at -63 dB, against -55 dB for the built-in
+ sine; the largest spur between harmonics -58 dB.  At word 3957 (870 Hz, not a power of two) a
+ spur at 15.4 kHz reaches -52 dB with either table and the table's THD to harmonic 23 drops from
+ -61 to -55..-57 dB.  The dialog's frequencies use the GUI's own DDS model (0.2119 Hz per count),
+ so they round back to exactly 2^k like any typed frequency; an earlier version showed 868.1 Hz (a
+ 32 MHz/9 clock) and needed a special case, which made typed frequencies near these values jump.
+ Its THD figure counts the step images (255f, 257f, ... about -48 dBc) once the band reaches them:
+ at 27 Hz with a 20 kHz band it showed -50 dB, now -43 dB.  Load is refused while the network
+ analyzer uses the generator, and disabled while the table uploads.  The tables and Noise's
+ random.dat are found from the program folder, not the working directory
 -A reconnect sends the waveform the generator window shows (a Precise Sine or Load Custom table
  is uploaded again) instead of switching to the built-in sine at the same frequency
 -WaveMaker: fixed errors when reopened and when loading a file that is not a picture

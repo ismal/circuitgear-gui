@@ -44,7 +44,7 @@ if {[llength $rest]} {
 	if {[string is integer -strict $port]} {set port "COM$port"}
 }
 set portName $port
-if {$tcl_platform(platform) eq "windows" && [regexp {^COM\d+$} $port]} {set port "\\\\.\\$port"}
+if {$tcl_platform(platform) eq "windows" && [regexp -nocase {^COM\d+$} $port]} {set port "\\\\.\\[string toupper $port]"}
 
 if {$test} {
 	puts "Test on $portName: sends '*', then a wrong answer.  The firmware should answer with an error and carry on."

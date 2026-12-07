@@ -148,7 +148,11 @@ proc usbSerial::queryFirmwarePatch {} {
 		set usbSerial::firmwarePatch "BOFFIN[string trimright $rest]"
 		puts "Firmware patches: $usbSerial::firmwarePatch"
 	} elseif {$usbSerial::patchReply eq "timeout"} {
-		puts "Firmware patches: no answer to 'g'"
+		puts "Firmware patches: no answer to 'g' yet"
+		#A late answer is still taken (processResponse, "patchReply") for 3 s instead of being an
+		#unknown reply in the middle of the calibration reads
+		set usbSerial::patchQuery 2
+		after 3000 {if {$usbSerial::patchQuery == 2} {set usbSerial::patchQuery 0}}
 	} else {
 		puts "Firmware patches: none (original firmware)"
 	}
@@ -303,7 +307,15 @@ proc ::usbSerial::processResponse {} {
 			}
 			set line [string trimright [binary format cu* [lrange $usbSerial::receivedData 0 [expr {$end-1}]]] \r]
 			set usbSerial::receivedData [lrange $usbSerial::receivedData [expr {$end+1}] end]
-			if {[string match "g*" $line] || ($line eq "Error: Unknown command: g")} {
+			if {$usbSerial::patchQuery == 2 && ([string match "g*" $line] || ($line eq "Error: Unknown command: g"))} {
+				#The late answer after the query timed out (queryFirmwarePatch)
+				set usbSerial::patchQuery 0
+				if {[regexp {^gBOFFIN( \d+.*)$} $line -> rest]} {
+					set usbSerial::firmwarePatch "BOFFIN[string trimright $rest]"
+					puts "Firmware patches (late answer): $usbSerial::firmwarePatch"
+					trigger::updateQuietArming
+				}
+			} elseif {[string match "g*" $line] || ($line eq "Error: Unknown command: g")} {
 				set usbSerial::patchReply $line
 			} else {
 				#Some other error message: not the answer, keep waiting

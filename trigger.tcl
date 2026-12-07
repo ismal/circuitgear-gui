@@ -158,13 +158,14 @@ proc trigger::buildControls {triggerPath} {
 
 # Quiet arming (CGM-101 with Firmware/Mini/Device1-boffin4.hex or later, feature word trigquiet)
 #----------------------------------------------------------------------------------------------
-# The firmware arms the trigger by writing the comparators' control registers, and a write
-# disturbs the firing comparator for a few microseconds: with a narrow hysteresis band (H 15 or
-# less) that alone can fire the trigger on the wrong slope.  With quiet arming ('U'; 'V' off, the
-# firmware's power-up state) both comparators stay set up and arming only clears a flag.  Measured
-# (docs/CGM-101-firmware.md): it removes the wrong slope for fast signals (20 kHz at 20 us/div, H 10
-# and 15: 0-4 of 30 captures instead of about 25) but not for slow ones (1 kHz, 50 Hz), and at H 5
-# it helps nothing.  The display already moves a wrong-slope capture to the next right edge
+# The firmware arms the trigger by writing the comparators' control registers.  boffin3's timing
+# showed wrong-slope edges a fixed ~3.5 us after such a write, so a write probably disturbs the
+# firing comparator: one source of wrong-slope triggers with a narrow hysteresis band (H 15 or
+# less).  With quiet arming ('U'; 'V' off, the firmware's power-up state) both comparators stay set
+# up and arming only clears a flag.  Measured (docs/CGM-101-firmware.md): it removes the wrong slope
+# for fast signals (20 kHz at 20 us/div, H 10 and 15: 0-4 of 30 captures instead of about 25) but
+# not for slow ones (1 kHz, 50 Hz), and at H 5 it helps nothing: there another source dominates,
+# probably noise on the comparator thresholds (unconfirmed).  The display already moves a wrong-slope capture to the next right edge
 # (display::triggerCrossing); quiet arming matters where the trigger point itself does, e.g. a
 # single shot of a fast signal with a small hysteresis.  Off by default.
 namespace eval trigger {

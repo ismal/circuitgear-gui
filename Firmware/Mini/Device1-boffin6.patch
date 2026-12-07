@@ -1,0 +1,787 @@
+# Device1-boffin6.hex: boffin5 with the review fixes of 2026-12-07.
+# Build: tclsh tools/patch-firmware.tcl Firmware/Mini/Device1-boffin6.patch
+#
+# Changes from boffin5 (the switches and their power-up state are the same):
+#   quietlatch  the capture setup copies the quiet arming switch (GPIOR4 bit 5) to bit 7, and the
+#               arm and fire interrupts use bit 7.  boffin4/5 read bit 5 there too, so 'U' or 'V'
+#               while a fast-rate capture waited for its trigger left it half in each mode (after
+#               'U' it never fired, after 'V' it could fire unarmed).  Now a change applies from
+#               the next capture.
+#   External    with an external trigger ('Q', 0x281B set) the setup doesn't arm quiet arming
+#               (it used to switch on the trigger comparator's interrupt, which only cost time).
+#   AC0 off     with quiet arming, the fire interrupt switches the arming comparator off, as the
+#               original arming does (it kept interrupting on every crossing until the next capture).
+#   blanking    at the slow rates ('K') no longer waits in the sampling interrupt (up to 255 us,
+#               which dropped samples again): an edge is ignored when the poll that finds it is
+#               within the blanking time of arming, by TCD1.  TCD1 is restarted at 0 when the trigger
+#               arms, and a TCD1 overflow (16.4 ms) counts as "long ago", so the 16-bit difference
+#               can no longer wrap into the blanking time.  'j' bytes 10-11 (the TCD1 count at arming)
+#               are therefore always 0.
+#   diagnostics off at power-up: the fire interrupts go straight to the original handlers when no
+#               switch needs them, so the trigger fires as early as with trigfix (boffin3-5 added
+#               about 1.7 us).  The first 'j' switches the diagnostics on (GPIOR4 bit 0); test
+#               scripts that read them send 'j' once before measuring.
+#   'j'         takes its snapshot and clears the counters with interrupts off, then sends it
+#               (SRAM 0x3160-0x316F, above everything the firmware uses: it clears 0x2000-0x314F
+#               and its stack starts at 0x3FFF).
+#   switches    J/I/G/L/m/l set and clear single bits (sbi/cbi), so they can't undo an interrupt's
+#               change of GPIOR4 (bit 6, armed).
+#   'g'         text at 0x2C00: "gBOFFIN 6 trigfix trigfilter trigdiag trighyst trigquiet slipfix quietlatch".
+#
+# GPIOR4: bit 0 diagnostics on, bit 1 check on, bit 2 check after 2 us, bits 3-4 hysteresis,
+# bit 5 quiet arming switch, bit 6 armed (quiet arming), bit 7 this capture arms quietly.
+# GPIOR0-15 as in boffin5 ('j'), except 10-11 (always 0, see blanking).
+#
+# The rest, unchanged from boffin5, is described in Device1-boffin5.patch.
+
+base Device1.hex 02965F
+include Device1-trigfix.patch
+
+data 0x2C00 free [ascii "gBOFFIN 6 trigfix trigfilter trigdiag trighyst trigquiet slipfix quietlatch\n"] \
+	"the reply to 'g'"
+
+# slipfix: the tick that completes the first 512 samples stores its sample too
+asm 0x12A0 {A0 F4} {brcc 0x12CE} \
+	"slow-rate capture, index 512: to the state-2 code (store, arm) at once; was brcc 0x12CA (no store, state 2 next tick)"
+
+asm 0x25D2 free {
+; --- fast-rate capture setup (replaces "ldi r24,0x0D" and the four sts to ACA/ACB.AC0CTRL/AC1CTRL):
+; all four get the setting from the hysteresis switch; bit 7 = this capture arms quietly (the
+; switch, unless the trigger is external); then the trigger channel's AC1 interrupt goes on now
+; (high level), and the trigger is not armed yet.  Changes r24, r25.
+setup_cmp:
+	rcall hyst
+	sts 0x0381, r24
+	sts 0x0390, r24
+	sts 0x0391, r24
+	cbi 0x04, 6
+	cbi 0x04, 7
+	sbis 0x04, 5
+	ret
+	lds r25, 0x281B         ; external trigger: no comparator trigger at all
+	tst r25
+	brne setup_ret
+	sbi 0x04, 7
+	ori r24, 0x30
+	lds r25, 0x200F         ; trigger source: 0 channel A (ACB), else channel B (ACA)
+	tst r25
+	brne setup_cmp_b
+	sts 0x0391, r24
+	ret
+setup_cmp_b:
+	sts 0x0381, r24
+setup_ret:
+	ret
+U_cmd:
+	sbi 0x04, 5
+	ret
+V_cmd:
+	cbi 0x04, 5
+	ret
+
+; --- slow-rate arming, replaces "lds r24,ACx.AC0CTRL / andi r24,0x0F / sts ACx.AC0CTRL,r24":
+; with quiet arming AC0CTRL is left alone
+sq0_a:
+	sbic 0x04, 5
+	ret
+	lds r24, 0x0380
+	andi r24, 0x0F
+	sts 0x0380, r24
+	ret
+sq0_b:
+	sbic 0x04, 5
+	ret
+	lds r24, 0x0390
+	andi r24, 0x0F
+	sts 0x0390, r24
+	ret
+
+; --- the comparator setting for the capture setup, from the switch: r24 = ACxCTRL, also written to
+; ACA.AC0CTRL (the setup then writes r24 to the other three).  Changes only r24, not SREG.
+hyst:
+	in r24, 0x04
+	sbrc r24, 4
+	rjmp hyst_none
+	sbrc r24, 3
+	rjmp hyst_small
+	ldi r24, 0x0D
+	rjmp hyst_set
+hyst_small:
+	ldi r24, 0x0B
+	rjmp hyst_set
+hyst_none:
+	ldi r24, 0x09
+hyst_set:
+	sts 0x0380, r24
+	ret
+
+; --- the switches: one bit at a time (sbi/cbi can't undo an interrupt's change of GPIOR4)
+J_cmd:
+	cbi 0x04, 3
+	cbi 0x04, 4
+	ret
+I_cmd:
+	cbi 0x04, 4
+	sbi 0x04, 3
+	ret
+G_cmd:
+	cbi 0x04, 3
+	sbi 0x04, 4
+	ret
+L_cmd:
+	cbi 0x04, 2
+	sbi 0x04, 1
+	ret
+m_cmd:
+	sbi 0x04, 1
+	sbi 0x04, 2
+	ret
+l_cmd:
+	cbi 0x04, 1
+	cbi 0x04, 2
+	ret
+K_cmd:
+	in r24, 0x05
+	inc r24
+	out 0x05, r24
+	ret
+k_cmd:
+	ldi r24, 0
+	out 0x05, r24
+	ret
+
+; --- 'g': send the text at 0x2C00 (routine 0x1A5C sends a 0-terminated string from flash)
+g_cmd:
+	ldi r24, lo8(0x2C00)
+	ldi r25, hi8(0x2C00)
+	rjmp 0x1A5C
+
+; --- 'j': with interrupts off, copy GPIOR0..15 to 0x3160, clear the counters and switch the
+; diagnostics on; then send 'j' + the copy (0x1A30 sends r24 and changes only r24 and r25)
+j_cmd:
+	in r23, 0x3F
+	cli
+	in r24, 0x00
+	sts 0x3160, r24
+	in r24, 0x01
+	sts 0x3161, r24
+	in r24, 0x02
+	sts 0x3162, r24
+	in r24, 0x03
+	sts 0x3163, r24
+	in r24, 0x04
+	sts 0x3164, r24
+	in r24, 0x05
+	sts 0x3165, r24
+	in r24, 0x06
+	sts 0x3166, r24
+	in r24, 0x07
+	sts 0x3167, r24
+	in r24, 0x08
+	sts 0x3168, r24
+	in r24, 0x09
+	sts 0x3169, r24
+	in r24, 0x0A
+	sts 0x316A, r24
+	in r24, 0x0B
+	sts 0x316B, r24
+	in r24, 0x0C
+	sts 0x316C, r24
+	in r24, 0x0D
+	sts 0x316D, r24
+	in r24, 0x0E
+	sts 0x316E, r24
+	in r24, 0x0F
+	sts 0x316F, r24
+	ldi r24, 0
+	out 0x00, r24
+	out 0x01, r24
+	out 0x02, r24
+	out 0x03, r24
+	out 0x06, r24
+	out 0x07, r24
+	out 0x08, r24
+	out 0x09, r24
+	out 0x0A, r24
+	out 0x0B, r24
+	out 0x0C, r24
+	out 0x0D, r24
+	out 0x0E, r24
+	out 0x0F, r24
+	sbi 0x04, 0
+	out 0x3F, r23
+	ldi r24, 'j'
+	rcall 0x1A30
+	lds r24, 0x3160
+	rcall 0x1A30
+	lds r24, 0x3161
+	rcall 0x1A30
+	lds r24, 0x3162
+	rcall 0x1A30
+	lds r24, 0x3163
+	rcall 0x1A30
+	lds r24, 0x3164
+	rcall 0x1A30
+	lds r24, 0x3165
+	rcall 0x1A30
+	lds r24, 0x3166
+	rcall 0x1A30
+	lds r24, 0x3167
+	rcall 0x1A30
+	lds r24, 0x3168
+	rcall 0x1A30
+	lds r24, 0x3169
+	rcall 0x1A30
+	lds r24, 0x316A
+	rcall 0x1A30
+	lds r24, 0x316B
+	rcall 0x1A30
+	lds r24, 0x316C
+	rcall 0x1A30
+	lds r24, 0x316D
+	rcall 0x1A30
+	lds r24, 0x316E
+	rcall 0x1A30
+	lds r24, 0x316F
+	rcall 0x1A30
+	ret
+
+; --- wait r25 microseconds (1..255, 33 cycles each at 32 MHz); changes r24, r25
+wait_us:
+	ldi r24, 10
+wait_in:
+	dec r24
+	brne wait_in
+	dec r25
+	brne wait_us
+	ret
+
+; --- the trigger arms: TCD1 (CPU clock / 8, 0.25 us) restarts at 0 with its overflow flag cleared,
+; so its count is the time since arming.  Changes r24.
+arm_time:
+	ldi r24, 0x04
+	sts 0x0940, r24         ; TCD1 counting at clk/8 (no change once it runs)
+	ldi r24, 0
+	sts 0x0960, r24         ; CNT = 0, low byte first
+	sts 0x0961, r24
+	ldi r24, 0x01
+	sts 0x094C, r24         ; OVFIF cleared
+	ret
+
+; --- r25:r24 = TCD1 ticks since arming, 0xFFFF when 16.4 ms or more (TCD1 overflowed).  The count
+; is read before the flag, so an overflow in between still reads as long ago.  Changes r24, r25.
+since_arm:
+	lds r24, 0x0960
+	lds r25, 0x0961
+	push r24
+	lds r24, 0x094C
+	sbrs r24, 0
+	rjmp since_short
+	pop r24
+	ldi r24, 0xFF
+	ldi r25, 0xFF
+	ret
+since_short:
+	pop r24
+	ret
+
+; --- ACB.AC0 interrupt (vector 36, arms the trigger on channel A), replaces 0x0FB2.
+; Original arming: the original three writes (AC0 off, both flags cleared, AC1 interrupt on at high
+; level) as early as possible, with the arming status and time kept and the blanking before the last.
+; Quiet arming (bit 7): no control register write, only AC1IF cleared and the armed flag set.
+arm_b:
+	push r24
+	in r24, 0x3F
+	push r24
+	push r25
+	sbic 0x04, 7
+	rjmp arm_b_quiet
+	lds r24, 0x0397
+	out 0x0E, r24           ; STATUS at arming
+	ldi r24, 0
+	sts 0x0390, r24         ; AC0CTRL = 0, as the original
+	lds r24, 0x0397
+	ori r24, 0x03
+	sts 0x0397, r24         ; AC0IF and AC1IF cleared, as the original
+	rcall arm_time
+	in r25, 0x05
+	tst r25
+	breq arm_b_on
+	rcall wait_us
+	lds r24, 0x0397
+	sbrs r24, 1
+	rjmp arm_b_on
+	ldi r24, 0x02
+	sts 0x0397, r24         ; an AC1 edge while blanking: drop it, count it
+	in r24, 0x06
+	subi r24, 0xFF
+	out 0x06, r24
+	in r24, 0x07
+	sbci r24, 0xFF
+	out 0x07, r24
+arm_b_on:
+	lds r24, 0x0391
+	ori r24, 0x30
+	sts 0x0391, r24         ; AC1 interrupt at high level, as the original
+	rjmp arm_b_exit
+arm_b_quiet:
+	sbic 0x04, 6            ; already armed: nothing to do
+	rjmp arm_b_exit
+	lds r24, 0x0397
+	out 0x0E, r24
+	rcall arm_time
+	ldi r24, 0x02
+	sts 0x0397, r24         ; AC1IF cleared: a flag, not a control register
+	sbi 0x04, 6             ; armed
+arm_b_exit:
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- ACA.AC0 interrupt (vector 68, channel B), replaces 0x0F6C
+arm_a:
+	push r24
+	in r24, 0x3F
+	push r24
+	push r25
+	sbic 0x04, 7
+	rjmp arm_a_quiet
+	lds r24, 0x0387
+	out 0x0E, r24
+	ldi r24, 0
+	sts 0x0380, r24
+	lds r24, 0x0387
+	ori r24, 0x03
+	sts 0x0387, r24
+	rcall arm_time
+	in r25, 0x05
+	tst r25
+	breq arm_a_on
+	rcall wait_us
+	lds r24, 0x0387
+	sbrs r24, 1
+	rjmp arm_a_on
+	ldi r24, 0x02
+	sts 0x0387, r24
+	in r24, 0x06
+	subi r24, 0xFF
+	out 0x06, r24
+	in r24, 0x07
+	sbci r24, 0xFF
+	out 0x07, r24
+arm_a_on:
+	lds r24, 0x0381
+	ori r24, 0x30
+	sts 0x0381, r24
+	rjmp arm_a_exit
+arm_a_quiet:
+	sbic 0x04, 6
+	rjmp arm_a_exit
+	lds r24, 0x0387
+	out 0x0E, r24
+	rcall arm_time
+	ldi r24, 0x02
+	sts 0x0387, r24
+	sbi 0x04, 6
+arm_a_exit:
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- ACB.AC1 interrupt (vector 37, fires the trigger on channel A), before the original 0x1046.
+; With no switch and the diagnostics off it goes straight to the original handler.
+filt_b:
+	push r24
+	in r24, 0x3F
+	push r24
+	in r24, 0x04
+	andi r24, 0x87          ; bit 7 quiet arming, bits 1-2 check, bit 0 diagnostics
+	brne filt_b_work
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x1046
+filt_b_work:
+	push r25
+	push r23
+	push r22
+	sbis 0x04, 7
+	rjmp filt_b_go          ; original arming: as boffin3
+	sbis 0x04, 6
+	rjmp filt_b_ignore      ; quiet arming, not armed yet: not a trigger
+	rcall since_arm         ; r25:r24 = ticks since arming
+	in r23, 0x05
+	clr r22
+	lsl r23
+	rol r22
+	lsl r23
+	rol r22                 ; r22:r23 = blanking time in ticks (0: none)
+	cp r24, r23
+	cpc r25, r22
+	brcc filt_b_go
+	in r24, 0x06            ; inside the blanking time: count it, ignore it
+	subi r24, 0xFF
+	out 0x06, r24
+	in r24, 0x07
+	sbci r24, 0xFF
+	out 0x07, r24
+filt_b_ignore:
+	pop r22
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+filt_b_go:
+	lds r24, 0x0397         ; ACB.STATUS now
+	out 0x0F, r24
+	in r25, 0x04
+	sbrs r25, 2
+	rjmp filt_b_judge
+	ldi r25, 2              ; 'm': read again 2 microseconds later
+	rcall wait_us
+	lds r24, 0x0397
+filt_b_judge:
+	lds r25, 0x0391         ; AC1CTRL: INTMODE 11 rising (bit 6 set), 10 falling
+	sbrs r25, 6
+	rjmp filt_b_fall
+	sbrs r24, 5             ; rising edge: AC1's output should be 1
+	rjmp filt_b_bad
+	rjmp filt_b_ok
+filt_b_fall:
+	sbrc r24, 5             ; falling edge: AC1's output should be 0
+	rjmp filt_b_bad
+filt_b_ok:
+	rcall since_arm         ; ticks since arming
+	out 0x0C, r24
+	out 0x0D, r25
+	sbis 0x04, 7
+	rjmp filt_b_fire
+	ldi r24, 0
+	sts 0x0390, r24         ; quiet arming: AC0 off now, as the original arming does
+filt_b_fire:
+	pop r22
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x1046
+filt_b_bad:
+	in r24, 0x00
+	subi r24, 0xFF
+	out 0x00, r24
+	in r24, 0x01
+	sbci r24, 0xFF
+	out 0x01, r24
+	in r24, 0x04
+	sbrs r24, 1             ; check off: fire anyway
+	rjmp filt_b_ok
+	pop r22
+	pop r23                 ; check on: ignore the edge (its flag was cleared when the interrupt
+	pop r25                 ; started), the trigger stays armed
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- ACA.AC1 interrupt (vector 69, channel B), before the original 0x0FF8
+filt_a:
+	push r24
+	in r24, 0x3F
+	push r24
+	in r24, 0x04
+	andi r24, 0x87
+	brne filt_a_work
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x0FF8
+filt_a_work:
+	push r25
+	push r23
+	push r22
+	sbis 0x04, 7
+	rjmp filt_a_go
+	sbis 0x04, 6
+	rjmp filt_a_ignore
+	rcall since_arm
+	in r23, 0x05
+	clr r22
+	lsl r23
+	rol r22
+	lsl r23
+	rol r22
+	cp r24, r23
+	cpc r25, r22
+	brcc filt_a_go
+	in r24, 0x06
+	subi r24, 0xFF
+	out 0x06, r24
+	in r24, 0x07
+	sbci r24, 0xFF
+	out 0x07, r24
+filt_a_ignore:
+	pop r22
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+filt_a_go:
+	lds r24, 0x0387
+	out 0x0F, r24
+	in r25, 0x04
+	sbrs r25, 2
+	rjmp filt_a_judge
+	ldi r25, 2
+	rcall wait_us
+	lds r24, 0x0387
+filt_a_judge:
+	lds r25, 0x0381
+	sbrs r25, 6
+	rjmp filt_a_fall
+	sbrs r24, 5
+	rjmp filt_a_bad
+	rjmp filt_a_ok
+filt_a_fall:
+	sbrc r24, 5
+	rjmp filt_a_bad
+filt_a_ok:
+	rcall since_arm
+	out 0x0C, r24
+	out 0x0D, r25
+	sbis 0x04, 7
+	rjmp filt_a_fire
+	ldi r24, 0
+	sts 0x0380, r24
+filt_a_fire:
+	pop r22
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x0FF8
+filt_a_bad:
+	in r24, 0x00
+	subi r24, 0xFF
+	out 0x00, r24
+	in r24, 0x01
+	sbci r24, 0xFF
+	out 0x01, r24
+	in r24, 0x04
+	sbrs r24, 1
+	rjmp filt_a_ok
+	pop r22
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- Slow rates, arming in the TCD0 interrupt: "lds r24,ACx.STATUS / ori r24,3 / sts ACx.STATUS"
+; clears both flags after AC0 armed.  sarm_a/sarm_b replace the lds: keep the arming status, restart
+; TCD1 for the arming time, and return STATUS, which the original then writes back with bits 0 and 1
+; set (clearing the flags).  No waiting here: the blanking is done by chk_a/chk_b.  Changes r24.
+sarm_a:
+	lds r24, 0x0387
+	out 0x0E, r24
+	rcall arm_time
+	lds r24, 0x0387
+	ret
+
+sarm_b:
+	lds r24, 0x0397
+	out 0x0E, r24
+	rcall arm_time
+	lds r24, 0x0397
+	ret
+
+; --- Slow rates, firing: the TCD0 interrupt reads ACx.STATUS and fires when AC1IF (bit 1) is set.
+; chk_a/chk_b replace that read: r24 = STATUS, with bit 1 cleared (and the hardware flag cleared)
+; for an edge that is ignored: found within the blanking time of arming ('K'; counted in GPIOR8/9),
+; or contradicted by AC1's output with the check on (GPIOR2/3).  Keeps the status and the ticks
+; since arming of an edge it reports.  Changes only r24.
+chk_a:
+	lds r24, 0x0387
+	sbrs r24, 1             ; no edge since arming: as before
+	ret
+	push r25
+	push r23
+	push r22
+	in r23, 0x05
+	tst r23
+	breq chk_a_judge
+	push r24
+	rcall since_arm         ; r25:r24 = ticks since arming
+	clr r22
+	lsl r23
+	rol r22
+	lsl r23
+	rol r22                 ; r22:r23 = blanking time in ticks
+	cp r24, r23
+	cpc r25, r22
+	pop r24
+	brcc chk_a_judge
+	in r25, 0x08            ; within the blanking time: count it, ignore it
+	subi r25, 0xFF
+	out 0x08, r25
+	in r25, 0x09
+	sbci r25, 0xFF
+	out 0x09, r25
+	rjmp chk_a_drop
+chk_a_judge:
+	out 0x0F, r24
+	lds r25, 0x0381
+	sbrs r25, 6
+	rjmp chk_a_fall
+	sbrs r24, 5
+	rjmp chk_a_bad
+	rjmp chk_a_ok
+chk_a_fall:
+	sbrc r24, 5
+	rjmp chk_a_bad
+chk_a_ok:
+	push r24
+	rcall since_arm
+	out 0x0C, r24
+	out 0x0D, r25
+	pop r24
+	rjmp chk_a_end
+chk_a_bad:
+	in r25, 0x02
+	subi r25, 0xFF
+	out 0x02, r25
+	in r25, 0x03
+	sbci r25, 0xFF
+	out 0x03, r25
+	in r25, 0x04
+	sbrs r25, 1             ; check off: report the edge
+	rjmp chk_a_ok
+chk_a_drop:
+	ldi r25, 0x02           ; clear AC1IF (write 1)
+	sts 0x0387, r25
+	andi r24, 0xFD          ; and report no edge
+chk_a_end:
+	pop r22
+	pop r23
+	pop r25
+	ret
+
+chk_b:
+	lds r24, 0x0397
+	sbrs r24, 1
+	ret
+	push r25
+	push r23
+	push r22
+	in r23, 0x05
+	tst r23
+	breq chk_b_judge
+	push r24
+	rcall since_arm
+	clr r22
+	lsl r23
+	rol r22
+	lsl r23
+	rol r22
+	cp r24, r23
+	cpc r25, r22
+	pop r24
+	brcc chk_b_judge
+	in r25, 0x08
+	subi r25, 0xFF
+	out 0x08, r25
+	in r25, 0x09
+	sbci r25, 0xFF
+	out 0x09, r25
+	rjmp chk_b_drop
+chk_b_judge:
+	out 0x0F, r24
+	lds r25, 0x0391
+	sbrs r25, 6
+	rjmp chk_b_fall
+	sbrs r24, 5
+	rjmp chk_b_bad
+	rjmp chk_b_ok
+chk_b_fall:
+	sbrc r24, 5
+	rjmp chk_b_bad
+chk_b_ok:
+	push r24
+	rcall since_arm
+	out 0x0C, r24
+	out 0x0D, r25
+	pop r24
+	rjmp chk_b_end
+chk_b_bad:
+	in r25, 0x02
+	subi r25, 0xFF
+	out 0x02, r25
+	in r25, 0x03
+	sbci r25, 0xFF
+	out 0x03, r25
+	in r25, 0x04
+	sbrs r25, 1
+	rjmp chk_b_ok
+chk_b_drop:
+	ldi r25, 0x02
+	sts 0x0397, r25
+	andi r24, 0xFD
+chk_b_end:
+	pop r22
+	pop r23
+	pop r25
+	ret
+} "commands g, j, L, m, l, K, k, J, I, G, U, V; capture setup, arming, firing and the diagnostics"
+
+# Command jump table (0x232: one word address per first character from '*' to 's'); these
+# pointed to the "Unknown command" reply at 0x24B8 (word 0x125C)
+data 0x02AC {5C 12} [pmword [label g_cmd]] "table entry 'g' (0x67)"
+data 0x02B2 {5C 12} [pmword [label j_cmd]] "table entry 'j' (0x6A)"
+data 0x0276 {5C 12} [pmword [label L_cmd]] "table entry 'L' (0x4C)"
+data 0x02B8 {5C 12} [pmword [label m_cmd]] "table entry 'm' (0x6D)"
+data 0x02B6 {5C 12} [pmword [label l_cmd]] "table entry 'l' (0x6C)"
+data 0x0274 {5C 12} [pmword [label K_cmd]] "table entry 'K' (0x4B)"
+data 0x02B4 {5C 12} [pmword [label k_cmd]] "table entry 'k' (0x6B)"
+data 0x0272 {5C 12} [pmword [label J_cmd]] "table entry 'J' (0x4A)"
+data 0x0270 {5C 12} [pmword [label I_cmd]] "table entry 'I' (0x49)"
+data 0x026C {5C 12} [pmword [label G_cmd]] "table entry 'G' (0x47)"
+data 0x0288 {5C 12} [pmword [label U_cmd]] "table entry 'U' (0x55)"
+data 0x028A {5C 12} [pmword [label V_cmd]] "table entry 'V' (0x56)"
+
+# Capture setup, before every capture: "ldi r24,0x0D / sts ACA.AC0CTRL,r24", then r24 to the other three
+asm 0x0932 {8D E0 80 93 80 03} {call setup_cmp
+rjmp 0x0944} "fast-rate capture setup: was ldi r24,0x0D / sts 0x0380,r24 (and three more sts to 0x0943, now skipped)"
+asm 0x130A {8D E0 80 93 80 03} {call hyst
+nop} "slow-rate capture setup: comparator setting from the switch (was ldi r24,0x0D / sts 0x0380,r24)"
+
+# Slow rates, arming in the TCD0 interrupt: "lds r24,ACx.AC0CTRL / andi r24,0x0F / sts ACx.AC0CTRL,r24"
+asm 0x1442 {80 91 80 03 8F 70 80 93 80 03} {call sq0_a
+nop
+nop
+nop} "slow-rate arming, ACA: AC0CTRL left alone with quiet arming"
+asm 0x1460 {80 91 90 03 8F 70 80 93 90 03} {call sq0_b
+nop
+nop
+nop} "slow-rate arming, ACB: the same"
+
+# Interrupt vectors: rjmp to the handler + nop -> jmp to the new code
+asm 0x0090 {90 C7 00 00} {jmp arm_b} "vector 36, ACB.AC0 (arms the trigger on channel A): was rjmp 0x0FB2 / nop"
+asm 0x0094 {D8 C7 00 00} {jmp filt_b} "vector 37, ACB.AC1 (fires it on channel A): was rjmp 0x1046 / nop"
+asm 0x0110 {2D C7 00 00} {jmp arm_a} "vector 68, ACA.AC0 (arms it on channel B): was rjmp 0x0F6C / nop"
+asm 0x0114 {71 C7 00 00} {jmp filt_a} "vector 69, ACA.AC1 (fires it on channel B): was rjmp 0x0FF8 / nop"
+
+# Slow rates, in the TCD0 interrupt
+asm 0x144C {80 91 87 03} {call sarm_a} "slow-rate arming, ACA: was lds r24,0x0387"
+asm 0x146A {80 91 97 03} {call sarm_b} "slow-rate arming, ACB: was lds r24,0x0397"
+asm 0x14D0 {80 91 87 03} {call chk_a} "slow-rate fire test, ACA: was lds r24,0x0387"
+asm 0x14E4 {80 91 97 03} {call chk_b} "slow-rate fire test, ACB: was lds r24,0x0397"

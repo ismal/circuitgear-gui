@@ -236,7 +236,7 @@ proc ::wave::buildWave {} {
 		-command {
 			if {($::deviceType=="mini")||($::deviceType=="sig")} {
 				#Only label the display "Noise" when the noise waveform was actually sent
-				set sent [wave::programWaveform "./Example Waveforms/Mini/random.dat"]
+				set sent [wave::programWaveform [file join $wave::programDir "Example Waveforms" Mini random.dat]]
 			} elseif {$::deviceType =="mk2"} {
 				sendCommand "WW5"
 				set sent 1
@@ -386,12 +386,6 @@ proc ::wave::sendFrequency {freq} {
 	set freqOutput [expr {round($freq*$frequencyCalibration/$ddsResolution)}]
 	
 	if {($::deviceType=="mini")||($::deviceType=="sig")} {
-		#A frequency that shows as one of the even-step frequencies (wave::preciseSine) gets its
-		#power-of-two word exactly: rounding from the 0.1 Hz display can be a count off (868.1 Hz
-		#gave 4097), which spreads the table's errors between the harmonics
-		set even [wave::evenStepWord $freq]
-		if {$even ne ""} {set freqOutput $even}
-
 		set byte2 [expr {round(floor($freqOutput/pow(2,16)))}]
 		set freqOutput [expr {$freqOutput%round(pow(2,16))}]
 		
@@ -930,7 +924,9 @@ proc wave::resendGenerator {} {
 # figures for an ideal converter, the real one adds its own).  Loaded into working memory with WC
 # like Load Custom; nothing is saved in the device.
 
-set wave::preciseDir "./Example Waveforms/Mini/Precise Sine"
+#The program folder (where this file is), so the tables don't depend on the working directory
+set wave::programDir [file dirname [file normalize [info script]]]
+set wave::preciseDir [file join $wave::programDir "Example Waveforms" Mini "Precise Sine"]
 #Tables kept clean up to harmonic 5, 11, 23, 47 and 95; above that all harmonics are in the band
 #and plain rounding is best
 set wave::preciseTables {5 11 23 47 95}
@@ -940,19 +936,12 @@ set wave::preciseK 12
 set wave::preciseBand 20000
 set wave::preciseText ""
 
-# The frequency of the power-of-two word 2^k (Hz), with the GUI's frequency calibration
+# The frequency of the power-of-two word 2^k (Hz) in the GUI's own model (wave::sendFrequency:
+# word = round(f * calibration / ddsResolution)), so the frequency shown to 0.1 Hz rounds back to
+# exactly 2^k for every k the dialog offers (7-16) and any calibration: the display rounding is at
+# most 0.24 counts.  (The 32 MHz/9 clock would give 868.1 Hz for 2^12 where this shows 867.9.)
 proc wave::evenStepFrequency {k} {
-	expr {(1 << $k)*32.0e6/9.0/16777216.0/$wave::frequencyCalibration}
-}
-
-# The power-of-two frequency word whose frequency shows as $freq (to 0.1 Hz), or ""
-proc wave::evenStepWord {freq} {
-	if {![string is double -strict $freq] || $freq <= 0} {return ""}
-	set shown [format %.1f $freq]
-	for {set k 0} {$k < 24} {incr k} {
-		if {[format %.1f [wave::evenStepFrequency $k]] eq $shown} {return [expr {1 << $k}]}
-	}
-	return ""
+	expr {(1 << $k)*$wave::ddsResolution/$wave::frequencyCalibration}
 }
 
 # The table for the frequency 2^k and an analyser bandwidth in Hz: {file highestCleanHarmonic
@@ -1052,11 +1041,19 @@ proc wave::preciseSine {} {
 	grid $w.result -row 2 -column 1 -padx 10 -pady 5 -sticky nw
 	grid $w.buttons -row 3 -column 0 -columnspan 2 -pady 8
 
+	#Back in the dialog (e.g. after a frequency calibration change): labels and figures again
+	bind $w <Activate> {if {"%W" eq ".preciseSine"} wave::preciseInfo}
 	wave::preciseInfo
 }
 
 # What the chosen frequency and bandwidth give: the table and its distortion in the band
 proc wave::preciseInfo {} {
+	#The frequency labels follow the frequency calibration (it can change while the dialog is open)
+	foreach k {16 15 14 13 12 11 10 9 8 7} {
+		if {[winfo exists .preciseSine.freq.k$k]} {
+			.preciseSine.freq.k$k configure -text "[format %.1f [wave::evenStepFrequency $k]] Hz"
+		}
+	}
 	set band $wave::preciseBand
 	if {![wave::validBand $band]} {
 		set wave::preciseText "Bandwidth: a number of Hz,\nup to 1000000"
@@ -1099,12 +1096,19 @@ proc wave::loadPreciseSine {} {
 			-message "The network analyzer is using the generator.\nGo back to the oscilloscope and try again."
 		return
 	}
+	#The choice as it is now: the upload takes a while and keeps the window responsive, so a radio
+	#button clicked meanwhile must not give another frequency than the table was chosen for
 	set band $wave::preciseBand
+	set k $wave::preciseK
 	if {![wave::validBand $band]} {return}
-	set file [lindex [wave::preciseTable $wave::preciseK $band] 0]
-	if {![wave::programWaveform $file]} {return}
-	#The frequency as the display shows it; wave::sendFrequency turns it into the exact word 2^k
-	set f [format %.1f [wave::evenStepFrequency $wave::preciseK]]
+	set file [lindex [wave::preciseTable $k $band] 0]
+	set load .preciseSine.buttons.load
+	if {[winfo exists $load]} {$load configure -state disabled}
+	set ok [wave::programWaveform $file]
+	if {[winfo exists $load]} {$load configure -state normal}
+	if {!$ok} {return}
+	#The frequency as the display shows it; wave::sendFrequency turns it back into the word 2^k
+	set f [format %.1f [wave::evenStepFrequency $k]]
 	set wave::waveFrequency $f
 	wave::sendFrequency $f
 	set wave::frequencyDisplay "$f Hz"

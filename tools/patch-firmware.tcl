@@ -13,15 +13,29 @@
 #  include FILE               the patches of another patch list (same base; its output is ignored)
 #  code ADDR OLD NEW COMMENT  replace instructions at byte address ADDR
 #  data ADDR OLD NEW COMMENT  replace data (jump table entries, text)
+#  asm ADDR OLD SOURCE COMMENT  replace with assembled code (see "AVR assembler" below); labels
+#                             defined in SOURCE ("name:") are byte addresses, usable in later patches
 #  ascii TEXT                 the bytes of TEXT with a 0 at the end, for NEW
+#  label NAME                 a label's byte address as 0x.... (for ADDR or an operand)
+#  pmword ADDR                the two bytes of a jump table entry for byte address ADDR (word
+#                             address, low byte first), for NEW
 #
 #OLD is the list of bytes expected there (hex), or "free" for flash the original file doesn't use.
 #Checks, in this order; any failure writes nothing:
 #  - the base file's record checksums and its CRC (so the patch is applied to the file it was made for)
-#  - this writer reproduces the base file exactly (so the output differs only where patched)
-#  - every patch finds its OLD bytes (or unused flash), no two patches overlap, code is word aligned
-#  - the written file, read back, differs from the base in exactly the patched bytes
-#Then it lists every patch, disassembled (old and new), and the CRC of the result.
+#  - this writer reproduces the base file exactly (so the output differs only where patched); it
+#    accepts CRLF and LF files and writes the base file's line ending
+#  - every patch finds its OLD bytes (or unused flash), no two patches overlap, code is word aligned,
+#    everything is below 64 KB (no extended address records), the output isn't the base file
+#  - the written file, read back, differs from the base in exactly the patched bytes, with the
+#    patched values
+#  - static checks (staticChecks): jump/call/branch targets of new code, original targets and skips
+#    into replaced code, original instructions straddling a replaced region
+#Then it lists every patch, disassembled (old and new), and the CRC of the result.  The output is
+#the checked temporary file renamed, read back once more.
+#
+#  tclsh tools/patch-firmware.tcl -selftest Firmware/Mini/Device1.hex
+#reassembles every instruction of the file and checks fixed encodings and must-reject cases.
 
 set appDir [file dirname [file dirname [file normalize [info script]]]]
 
@@ -334,6 +348,7 @@ proc asmInsn {addr mn ops} {
 			default {
 				if {$mn in $::asmBrbs || $mn in $::asmBrbc} {
 					set t [asmValue $a]
+					if {$t % 2} {error "odd target $t"}
 					set off [asmRange "branch distance (words)" [expr {($t - $addr - 2) / 2}] -64 63]
 					set s [expr {$mn in $::asmBrbs ? [lsearch $::asmBrbs $mn] : [lsearch $::asmBrbc $mn]}]
 					set words [list [expr {($mn in $::asmBrbs ? 0xf000 : 0xf400) | (($off & 0x7f) << 3) | $s}]]
@@ -349,6 +364,11 @@ proc asmInsn {addr mn ops} {
 }
 #Splits a source line into {label mnemonic operands}
 proc asmParse {line} {
+	#Character constants become numbers first, so ';' and ',' are not taken for a comment or a separator
+	while {[regexp -indices {'(.)'} $line all c]} {
+		scan [string index $line [lindex $c 0]] %c v
+		set line [string replace $line {*}$all $v]
+	}
 	set line [string trim [regsub {;.*$} $line ""]]
 	set label ""
 	if {[regexp {^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$} $line -> label line]} {}
@@ -407,6 +427,122 @@ proc asmSelfTest {img} {
 		incr a $len
 	}
 	return [list $ok $skipped $bad]
+}
+
+#Fixed encodings (from the AVR instruction set manual) for -selftest, also of instructions
+#Device1.hex doesn't contain: {address mnemonic operands words}
+set ::asmVectors {
+	{0 sbi {0x04 5} {0x9A25}} {0 cbi {0x04 6} {0x9826}} {0 sbis {0x04 5} {0x9B25}} {0 sbic {0x04 5} {0x9925}}
+	{0 sbi {31 7} {0x9AFF}} {0 cbi {0 0} {0x9800}} {0 in {r24 0x3F} {0xB78F}} {0 out {0x3F r23} {0xBF7F}}
+	{0 out {0x05 r24} {0xB985}} {0 in {r23 0x0A} {0xB17A}} {0 lds {r24 0x0397} {0x9180 0x0397}}
+	{0 sts {0x0391 r24} {0x9380 0x0391}} {0 push {r24} {0x938F}} {0 pop {r24} {0x918F}}
+	{0 ldi {r24 'j'} {0xE68A}} {0 ldi {r16 ';'} {0xE30B}} {0 ldi {r16 ','} {0xE20C}} {0 ldi {r31 0xFF} {0xEFFF}}
+	{0 ori {r24 0x30} {0x6380}} {0 andi {r24 0xE7} {0x7E87}} {0 subi {r24 0xFF} {0x5F8F}}
+	{0 sbci {r24 0xFF} {0x4F8F}} {0 cpi {r24 0x90} {0x3980}} {0 sbrc {r24 4} {0xFD84}} {0 sbrs {r24 1} {0xFF81}}
+	{0 cpse {r1 r31} {0x121F}} {0 lsl {r23} {0x0F77}} {0 rol {r22} {0x1F66}} {0 clr {r22} {0x2766}}
+	{0 tst {r25} {0x2399}} {0 eor {r16 r17} {0x2701}} {0 mul {r24 r25} {0x9F89}} {0 neg {r24} {0x9581}}
+	{0 swap {r24} {0x9582}} {0 asr {r24} {0x9585}} {0 ijmp {} {0x9409}} {0 icall {} {0x9509}}
+	{0 sleep {} {0x9588}} {0 wdr {} {0x95A8}} {0 jmp {0x1046} {0x940C 0x0823}} {0 call {0x25D2} {0x940E 0x12E9}}
+	{0 jmp {0x3FFFE} {0x940D 0xFFFF}} {0x1000 rjmp {0x1000} {0xCFFF}} {0 rjmp {4096} {0xC7FF}}
+	{4098 rjmp {4} {0xC800}} {0x2600 rcall {0x1A30} {0xDA17}} {0x2600 brne {0x2600} {0xF7F9}}
+	{0x12A0 brcc {0x12CE} {0xF4B0}} {0 breq {0x80} {0xF1F9}} {0x80 brne {0x02} {0xF601}}
+	{0 brlt {0x10} {0xF03C}} {0 brge {0x10} {0xF43C}} {0 brie {0x10} {0xF03F}} {0 brid {0x10} {0xF43F}}
+	{0 .dw {0xBEEF} {0xBEEF}}
+}
+#...and what must be refused: {address mnemonic operands}
+set ::asmRejects {
+	{0 sbi {32 0}} {0 sbi {0 8}} {0 in {r0 64}} {0 out {64 r0}} {0 ldi {r15 0}} {0 ldi {r16 256}}
+	{0 rjmp {4098}} {4100 rjmp {2}} {0 brne {0x82}} {0x82 brne {0}} {0 lds {r0 0x10000}}
+	{0 jmp {1}} {0 rjmp {3}} {0 brne {0x11}} {0 push {r32}} {0 ldi {r16 -1}} {0 mov {r1}}
+}
+proc asmVectorTest {} {
+	set bad {}
+	foreach c $::asmVectors {
+		lassign $c addr mn ops want
+		set exp {}
+		foreach w $want {lappend exp [expr {$w & 255}] [expr {($w >> 8) & 255}]}
+		lassign [asmParse "$mn [join $ops ,]"] - pmn pops
+		if {[catch {asmInsn $addr $pmn $pops} got] || ($got ne $exp)} {lappend bad "$mn $ops at $addr: got $got, want $exp"}
+	}
+	foreach c $::asmRejects {
+		lassign $c addr mn ops
+		if {![catch {asmInsn $addr $mn $ops} got]} {lappend bad "$mn $ops at $addr: accepted ($got)"}
+	}
+	return $bad
+}
+
+#Static checks of the patched image, against a linear disassembly of the original program:
+#  - every jump, call and branch in new code goes to programmed flash below 64 KB, at the start of
+#    an instruction (new code, or original code outside the replaced regions);
+#  - every original jump, call, branch or skip into a replaced region lands on a new instruction;
+#  - no replaced region follows a skip instruction (it would skip something else now), and no
+#    original instruction straddles the start or end of a replaced region.
+proc staticChecks {img new patches} {
+	set top [tcl::mathfunc::max {*}[dict keys $img]]
+	set code {}
+	for {set a 0} {$a <= $top + 3} {incr a} {lappend code [expr {[dict exists $img $a] ? [dict get $img $a] : 255}]}
+	set insn [dict create]
+	set a 0
+	while {$a < $top} {
+		lassign [disasm $code 0 $a] text len
+		dict set insn $a [list $text $len]
+		incr a $len
+	}
+	set replaced {}
+	set newStart [dict create]
+	foreach p $patches {
+		if {[dict get $p kind] ne "code"} continue
+		set a [dict get $p addr]
+		set bytes [dict get $p new]
+		set end [expr {$a + [llength $bytes]}]
+		if {[dict get $p old] ne "free"} {lappend replaced [list $a $end]}
+		for {set x $a} {$x < $end} {} {
+			dict set newStart $x [list [lindex [disasm $bytes $a $x] 0] $a $end]
+			incr x [lindex [disasm $bytes $a $x] 1]
+		}
+	}
+	set inReplaced {{x} {
+		upvar replaced replaced
+		foreach r $replaced {if {$x >= [lindex $r 0] && $x < [lindex $r 1]} {return 1}}
+		return 0
+	}}
+	#New code: its targets
+	dict for {x info} $newStart {
+		lassign $info text
+		if {![regexp {^(rjmp|rcall|jmp|call|br[a-z]+) 0x([0-9A-F]+)$} $text -> mn t]} continue
+		set t [scan $t %x]
+		set where [format "0x%04X %s" $x $text]
+		if {$t >= 0x10000} {error "$where: target above 64 KB"}
+		if {![dict exists $new $t]} {error "$where: target is unprogrammed flash"}
+		if {![dict exists $newStart $t] && !([dict exists $insn $t] && ![apply $inReplaced $t])} {
+			error "$where: target is not the start of an instruction"
+		}
+	}
+	#Original code: targets (and skips) into replaced regions, skips before them, straddling
+	dict for {x info} $insn {
+		if {[apply $inReplaced $x]} continue
+		lassign $info text len
+		set t ""
+		if {[regexp {^(rjmp|rcall|jmp|call|br[a-z]+) 0x([0-9A-F]+)$} $text -> mn tt]} {set t [scan $tt %x]}
+		if {[regexp {^(sbrc|sbrs|sbic|sbis|cpse) } $text]} {
+			set n [expr {$x + $len}]
+			if {[dict exists $insn $n]} {set t [expr {$n + [lindex [dict get $insn $n] 1]}]}
+			if {[apply $inReplaced $n]} {error [format "0x%04X %s: skip instruction right before replaced code at 0x%04X" $x $text $n]}
+		}
+		if {$t ne "" && [apply $inReplaced $t] && ![dict exists $newStart $t]} {
+			error [format "0x%04X %s: lands at 0x%04X, inside a new instruction" $x $text $t]
+		}
+	}
+	foreach r $replaced {
+		foreach edge $r {
+			foreach back {2 4} {
+				set b [expr {$edge - $back}]
+				if {[dict exists $insn $b] && [lindex [dict get $insn $b] 1] > $back} {
+					error [format "original instruction 0x%04X %s straddles 0x%04X, the edge of replaced code" $b [lindex [dict get $insn $b] 0] $edge]
+				}
+			}
+		}
+	}
 }
 
 #--- Patch lists -----------------------------------------------------------------------------------
@@ -507,7 +643,12 @@ proc readPatchList {file} {
 
 #--- Main ------------------------------------------------------------------------------------------
 
-proc fail {msg} {puts stderr "ERROR: $msg\nNothing was written."; exit 1}
+set ::tmpFile ""
+proc fail {msg} {
+	if {$::tmpFile ne ""} {file delete $::tmpFile}
+	puts stderr "ERROR: $msg\nNothing was written."
+	exit 1
+}
 
 set force [expr {"-force" in $argv}]
 #-selftest HEXFILE: reassemble every instruction of a file and compare (checks the assembler)
@@ -518,7 +659,10 @@ if {[lindex $argv 0] eq "-selftest"} {
 	foreach b [lrange $bad 0 19] {puts "  $b"}
 	puts "checked: [lsort [dict keys $::selfTestSeen]]"
 	puts "not in the file: [lsort [lmap m [asmMnemonics] {expr {[dict exists $::selfTestSeen $m] || $m eq ".dw" ? [continue] : $m}}]]"
-	exit [expr {[llength $bad] ? 1 : 0}]
+	set vbad [asmVectorTest]
+	puts "fixed encodings: [llength $::asmVectors] checked, [llength $::asmRejects] must-reject cases, [llength $vbad] wrong"
+	foreach b $vbad {puts "  $b"}
+	exit [expr {[llength $bad] || [llength $vbad] ? 1 : 0}]
 }
 set args [lsearch -all -inline -not -exact $argv -force]
 if {[llength $args] != 1} {
@@ -571,9 +715,9 @@ foreach p $::patches {
 }
 set text [hexText $new $eol]
 set tmp "$::output.tmp"
+set ::tmpFile $tmp
 set fd [open $tmp wb]; puts -nonewline $fd $text; close $fd
-if {[catch {readHex $tmp} again]} {file delete $tmp; fail "the written file doesn't read back: $again"}
-file delete $tmp
+if {[catch {readHex $tmp} again]} {fail "the written file doesn't read back: $again"}
 set changed {}
 foreach x [lsort -integer -unique [concat [dict keys $img] [dict keys $again]]] {
 	set o [expr {[dict exists $img $x] ? [dict get $img $x] : ""}]
@@ -586,6 +730,12 @@ set expected [lsort -integer [lmap x [dict keys $used] {
 	set x
 }]]
 if {$changed ne $expected} {fail "the file read back differs from the base in other bytes than the patched ones"}
+if {[dict size $again] != [dict size $new]} {fail "the file read back has [dict size $again] bytes, the patched image [dict size $new]"}
+dict for {x v} $new {
+	if {![dict exists $again $x] || [dict get $again $x] != $v} {fail [format "the file read back has another value at 0x%04X" $x]}
+}
+#Jump, call and branch targets, and how the patches fit around the original instructions
+if {[catch {staticChecks $img $new $::patches} msg]} {fail $msg}
 set newCRC [firmwareCRC $again]
 
 #4. Report
@@ -616,15 +766,17 @@ if {[file exists $::output]} {
 	set fd [open $::output rb]; set old [read $fd]; close $fd
 	#The same records with other line endings count as identical
 	if {[string map {\r\n \n} $old] eq [string map {\r\n \n} $text]} {
+		file delete $tmp
 		puts "[file tail $::output]: already identical, not rewritten."
 		exit 0
 	}
-	if {!$force} {
-		puts stderr "ERROR: [file tail $::output] exists and differs.  Use -force to replace it.\nNothing was written."
-		exit 1
-	}
-	puts "[file tail $::output]: replaced."
+	if {!$force} {fail "[file tail $::output] exists and differs.  Use -force to replace it."}
+	set verb replaced
 } else {
-	puts "[file tail $::output]: written."
+	set verb written
 }
-set fd [open $::output wb]; puts -nonewline $fd $text; close $fd
+#The checked temporary file becomes the output (no second write); then it is read once more
+file rename -force $tmp $::output
+set fd [open $::output rb]; set final [read $fd]; close $fd
+if {$final ne $text} {puts stderr "ERROR: [file tail $::output] doesn't read back as written; don't flash it."; exit 1}
+puts "[file tail $::output]: $verb."
