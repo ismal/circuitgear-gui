@@ -51,7 +51,14 @@ Oscilloscope
 -Triggered traces are aligned on the exact level crossing, to a fraction of a sample, so they no longer jitter sideways
 -Captures the hardware triggered on the wrong slope are aligned on the next right-slope edge instead of jumping half a period
 -Default trigger hysteresis 25/25 instead of 15/15: with 15 or less the CGM-101 fired on the wrong slope in most captures
--The trigger hysteresis cursors stop at 20 on the CGM-101, below which it fires on the wrong slope
+-Triggering on small signals: the trigger hysteresis cursors can be dragged down to 5 (was 20), so
+ the CGM-101 triggers on signals down to about 14 mV peak to peak instead of 50 mV (default 25: 68
+ mV) on the sensitive range.  Below 20 the hardware fires on the wrong slope in most captures; the
+ display moves those to the next edge in the right direction, now at every timebase (it was only
+ done at 100 kS/s and faster), and ignores one-sample spikes next to the level (about 1 capture in
+ 40 has one), which drew 1 in 40 traces half a period off.  This needs about one period of the
+ signal on the screen; zoomed in further, use 20 or more.  Tested at 10 mV/div with 54-143 mV
+ signals, 20 us/div to 10 ms/div, hysteresis 5, 10 and 15: 1440 captures, all on the right slope
 -View -> Sin(x)/x Interpolation draws the curve the samples define instead of straight lines between
  them, when the samples are more than 2 pixels apart.  A 300 kHz sine at 1 MS/s: 20% off a sine
  without, 1.8% with.  It replaces the old experimental cubic interpolation, which was hidden.

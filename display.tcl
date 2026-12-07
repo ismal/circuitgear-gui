@@ -517,12 +517,44 @@ proc display::triggerCrossing {dataA dataB center} {
 	set right [expr {(1.0-$cursor::timeRatio)*$onScreen}]
 	set first [expr {max(1, $center-3)}]
 	set last [expr {min([llength $data]-1, max($center+14, int(floor([llength $data]-1-$right))))}]
+	#With its own hysteresis h (in A/D steps): a crossing only counts once the trace has been more
+	#than h on the far side of the level.  Without it, when the hardware fired on the wrong slope (H
+	#below 20) and the signal is small, noise on the wrong slope crossed the level in the trigger
+	#direction for one sample and the trace was drawn half a period off (1-3 of 25 captures, 55 mV
+	#signal at 10 mV/div; noise 0.75 steps rms).  h is 3 steps (4x the noise), or the hysteresis set
+	#for the hardware if that is smaller, so whatever the hardware triggers on can still be aligned.
+	set h 3.0
+	if {[info exists trigger::triggerLow] && [info exists trigger::triggerHigh]} {
+		set h [expr {min(3.0, min($trigger::triggerLow, $trigger::triggerHigh)/2.0)}]
+	}
+	#u: how far a sample is past the level in the trigger direction (samples get smaller as the voltage
+	#rises; the other way round on an inverted channel, which "rising" already includes)
+	set sign [expr {$rising ? -1.0 : 1.0}]
+	#Which side the trace came from before the search starts: the nearest sample outside the band
+	set armed 0
+	for {set i [expr {$first-1}]} {$i >= 0} {incr i -1} {
+		set x [lindex $data $i]
+		if {$x eq ""} continue
+		set u [expr {$sign*($x-$level)}]
+		if {$u < -$h} {set armed 1; break}
+		if {$u > $h} break
+	}
 	for {set i $first} {$i <= $last} {incr i} {
 		set prev [lindex $data [expr {$i-1}]]
 		set cur [lindex $data $i]
-		if {$prev eq "" || $cur eq "" || $prev == $cur} continue
-		if {$rising ? (($prev > $level) && ($cur <= $level)) : (($prev < $level) && ($cur >= $level))} {
-			return [expr {$i-1 + double($prev-$level)/($prev-$cur)}]
+		if {$prev eq "" || $cur eq ""} continue
+		set uPrev [expr {$sign*($prev-$level)}]
+		set uCur [expr {$sign*($cur-$level)}]
+		if {!$armed} {
+			if {$uCur < -$h} {set armed 1}
+			continue
+		}
+		#The sample after it must be past the level too: about 1 capture in 40 has a one-sample spike
+		#of 5 A/D steps or more (once 22), and one next to the level on the wrong slope was taken
+		#for the edge
+		set next [lindex $data [expr {$i+1}]]
+		if {($uPrev < 0) && ($uCur >= 0) && (($next eq "") || ($sign*($next-$level) >= 0))} {
+			return [expr {$i-1 + $uPrev/($uPrev-$uCur)}]
 		}
 	}
 	return ""
@@ -539,8 +571,9 @@ proc display::plotData {} {
 	#fraction of a sample (display::triggerCrossing): the hardware can only trigger on whole
 	#samples, which made the trace jump sideways by up to a sample from one capture to the next.
 	set triggerSample [expr {$scope::sampleDepth/2}]
-	if {(($::deviceType=="mini")||($::deviceType=="sig")) && ([timebase::getSamplingPeriod] < 100E-6)
-			&& ($scope::triggerState == 2)} {
+	#At every sample rate: the slow rates (10 ms/div) fire on the wrong slope with H below 20 as well
+	#(the original code aligned only below 100 us per sample, for the jitter)
+	if {(($::deviceType=="mini")||($::deviceType=="sig")) && ($scope::triggerState == 2)} {
 		set crossing [display::triggerCrossing $dataA $dataB $triggerSample]
 		if {$crossing ne ""} {set triggerSample $crossing}
 	}

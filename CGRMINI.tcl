@@ -42,15 +42,19 @@ set firstMiniLoad [expr {![info exists ::cgrMiniLoaded]}]
 set ::cgrMiniLoaded 1
 
 #Hysteresis in half A/D steps either side of the trigger level.  Measured on a CGM-101 (1 kHz sine,
-#250 kS/s): with 15 15 or less the hardware fired on the wrong slope in about 70% of the captures,
-#with 20 20 to 60 60 never; 25 leaves some margin.  The hysteresis cursors can't be dragged below
-#minHysteresis (cursor::moveHysteresis, trigger::updateHysteresis).
+#250 kS/s): with 15 15 or less the hardware fires on the wrong slope in 50-90% of the captures,
+#with 20 20 to 60 60 never; 25 leaves some margin.  The display moves a wrong-slope capture to the
+#next edge in the right direction (display::triggerCrossing), which needs about one period of the
+#signal on the screen, so the default stays 25.  Smaller values trigger on smaller signals (25: 68
+#mV peak to peak on the sensitive range, 5: 14 mV); the hysteresis cursors stop at minHysteresis
+#(cursor::moveHysteresis, trigger::updateHysteresis).  Tested at 5, 10 and 15 with 54-143 mV
+#signals at 10 mV/div, 20 us/div to 10 ms/div: 1440 captures, all drawn on the right slope.
 namespace eval trigger {
 	if {$::firstMiniLoad} {
 		set triggerHigh 25
 		set triggerLow 25
 	}
-	set minHysteresis 20
+	set minHysteresis 5
 }
 
 namespace eval timebase {
