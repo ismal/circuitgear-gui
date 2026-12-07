@@ -1750,14 +1750,22 @@ proc net::analyze {} {
 	puts "Start testing at $currentFrequency Hz"
 	
 	#Captures requested before the sweep (scope mode, trigger/timebase changes) may still be on
-	#their way.  Wait for them, at most one capture time + 1 s: the device does not answer every
-	#request (a new request can replace a capture in progress), so then the count is reset.
+	#their way.  Wait for them until nothing has been sent or received for one capture time +
+	#0.3 s: the device does not answer every request (a new request replaces a capture in progress),
+	#so the count is often too high, and then it is reset.  (It used to wait one capture time + 1 s
+	#from here, which delayed most sweeps by a second: entering the analyzer already ends any capture
+	#with a manual trigger, so the port is usually quiet by the time START is pressed.)
 	#Otherwise the first point waits for its full timeout before it is measured again.
 	if {$scope::pendingCaptures > 0} {
-		set limit [expr {round(1000.0*$scope::sampleDepth*[timebase::getSamplingPeriod]) + 1000}]
-		set drainTimer [after $limit {set scope::pendingCaptures 0}]
-		while {$scope::pendingCaptures > 0} {vwait scope::pendingCaptures}
-		after cancel $drainTimer
+		set quiet [expr {round(1000.0*$scope::sampleDepth*[timebase::getSamplingPeriod]) + 300}]
+		set since [expr {[clock milliseconds] - max($scope::lastRequest, $scope::lastCapture)}]
+		if {$since >= $quiet} {
+			set scope::pendingCaptures 0
+		} else {
+			set drainTimer [after [expr {$quiet - $since}] {set scope::pendingCaptures 0}]
+			while {$scope::pendingCaptures > 0} {vwait scope::pendingCaptures}
+			after cancel $drainTimer
+		}
 	}
 
 	#Analyze this frequency point (unless STOP or START ran during the update calls above)

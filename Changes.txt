@@ -80,6 +80,10 @@ Network analyzer
 -Sweeps are 2-3x faster: no per-point console output (can be turned on: right-click on the gain plot,
  "Sweep Details in Console"), the sample rate and coupling are only sent when they change, and the
  generator amplitude goes straight to the needed level instead of 10% per capture
+-A sweep's first point comes after 0.2 s instead of 1.2 s.  When the scope's count of unanswered
+ capture requests was above 0 (nearly always: the device drops a capture that a new request
+ replaces), the analyzer waited one capture time + 1 s for them; it now waits only if the port
+ was active within the last capture time + 0.3 s
 -Points with fewer than 2 periods in the capture (1 Hz and below) are measured with a sine fit instead
  of being marked red; only below 0.8 period they are still flagged
 -Opening the network analyzer without a connected device shows a message instead of a Tcl error
