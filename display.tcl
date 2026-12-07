@@ -82,6 +82,12 @@ set displayPath .
 set lastTriggerSample 0
 #The latest frame's samples, for Digital Average (set by plotData)
 set frameSamples {1}
+#How the latest capture was converted: {snapshotA snapshotB samplePeriod} (vertical::conversionSnapshot
+#and timebase::getSamplingPeriod as of that capture, set by scope.tcl), for redrawing it
+set captureSettings {}
+#Whether a setting changed since the latest capture (display::outOfDate): its traces are dashed, and
+#a redraw keeps them dashed
+set traceStale 0
 #The latest frame's Sin(x)/x points {positions valuesA valuesB gndA gndB}, for the math trace; empty
 #when the frame wasn't interpolated (set by plotData)
 set interpCache {}
@@ -361,7 +367,7 @@ proc display::resizeDisplay {w h} {
 			catch {display::plotStrip}
 		}
 	} elseif {($::opMode eq "CircuitGear") && ($timebase::timebaseMode eq "normal") && ([llength [lindex $scope::scopeData 0]] > 1)} {
-		catch {display::plotData}
+		catch {display::plotData 1}
 		catch {math::updateMath}
 	}
 
@@ -585,7 +591,13 @@ proc display::triggerCrossing {dataA dataB center} {
 	return ""
 }
 
-proc display::plotData {} {
+#redraw: 1 when the latest capture is drawn again (resize, Sin(x)/x toggle) rather than a new one.
+#It is then converted with the settings it was captured with (display::captureVoltages and
+#capturePeriod), placed on the current screen scale and ground markers, keeps its trigger alignment,
+#and stays dashed when a setting changed since (display::outOfDate).  Converting it with the current
+#settings drew it 10 times too large or small after V/div crossed the attenuator step (0.2 / 0.5
+#V/div), at the wrong time scale after a timebase change, and solid as if it were up to date.
+proc display::plotData {{redraw 0}} {
 
 	#Filled again below if this frame is interpolated
 	set display::interpCache {}
@@ -599,11 +611,14 @@ proc display::plotData {} {
 	#fraction of a sample (display::triggerCrossing): the hardware can only trigger on whole
 	#samples, which made the trace jump sideways by up to a sample from one capture to the next.
 	set triggerSample [expr {$scope::sampleDepth/2}]
+	if {$redraw} {
+		#Where the capture was aligned when it came in (the trigger settings may have changed since)
+		set triggerSample $display::lastTriggerSample
 	#At every sample rate: the slow rates (10 ms/div) fire on the wrong slope with H below 20 as well
 	#(the original code aligned only below 100 us per sample, for the jitter).  Not with an external
 	#trigger: the event is then on the trigger input, and the trigger source channel's crossing of the
 	#level cursor has nothing to do with it (the trace would jump to wherever that channel crosses).
-	if {(($::deviceType=="mini")||($::deviceType=="sig")) && ($scope::triggerState == 2)
+	} elseif {(($::deviceType=="mini")||($::deviceType=="sig")) && ($scope::triggerState == 2)
 			&& ($trigger::triggerMode ne "External")} {
 		set crossing [display::triggerCrossing $dataA $dataB $triggerSample]
 		if {$crossing ne ""} {set triggerSample $crossing}
@@ -612,17 +627,18 @@ proc display::plotData {} {
 	#(display::sampleMapping), in samples of the capture
 	set display::lastTriggerSample $triggerSample
 
-	set samplePeriod [timebase::getSamplingPeriod]
+	set samplePeriod [display::capturePeriod]
 
 	#Create lists for screen points
 	set plotDataA {}
 	set plotDataB {}
-	
+
 	#Some pre-calculations to speed things up
 	set displayHeight [expr {$display::yAxisEnd-$display::yAxisStart}]
-	#Screen voltages of all samples, converted once (not sample by sample)
-	set screenA [vertical::screenVoltages $dataA A]
-	set screenB [vertical::screenVoltages $dataB B]
+	#Screen voltages of all samples, converted once (not sample by sample): input voltage as
+	#captured, plus the current ground marker
+	set screenA [lmap v [display::captureVoltages $dataA A] {expr {$cursor::chAGndVoltage + $v}}]
+	set screenB [lmap v [display::captureVoltages $dataB B] {expr {$cursor::chBGndVoltage + $v}}]
 	set boxA [expr {10*[vertical::getBoxSize A]}]
 	set boxB [expr {10*[vertical::getBoxSize B]}]
 	
@@ -751,10 +767,11 @@ proc display::plotData {} {
 	}
 
 	#For Digital Average (average::averageChannel): whether the frame's points are the samples
-	#themselves, and the samples with their screen positions (sample i at x0 + i*dxSample)
+	#themselves, the samples with their screen positions (sample i at x0 + i*dxSample), and the
+	#Sin(x)/x points per sample (1 when not interpolated)
 	set display::frameSamples [list $interpolated \
 		[expr {($display::xAxisEnd-$display::xAxisStart)*$cursor::timeRatio+$display::xAxisStart-$triggerSample*$dxSample}] \
-		$dxSample $screenA $screenB $boxA $boxB]
+		$dxSample $screenA $screenB $boxA $boxB [expr {$interpolated ? $L : 1}]]
 
 	#Display Persistence Service
 	persist::updatePersist $plotDataA $plotDataB
@@ -784,6 +801,36 @@ proc display::plotData {} {
 	#Display average service and draw the traces on the screen
 	average::updateAverage $plotDataA $plotDataB
 
+	if {!$redraw} {
+		set display::traceStale 0
+	} elseif {$display::traceStale} {
+		set displayPath [getDisplayPath]
+		$displayPath.display itemconfigure waveDataA -dash .
+		$displayPath.display itemconfigure waveDataB -dash .
+	}
+
+}
+
+# display::captureVoltages
+#
+# Input voltages of samples of channel ch of the latest capture, converted with the settings it was
+# captured with (display::captureSettings; the current ones before the first capture)
+proc display::captureVoltages {samples ch} {
+	set i [expr {$ch eq "A" ? 0 : 1}]
+	if {[llength $display::captureSettings] == 3} {
+		return [vertical::snapshotVoltages $samples [lindex $display::captureSettings $i]]
+	}
+	return [vertical::sampleVoltages $samples $ch]
+}
+
+# display::capturePeriod
+#
+# Sample period of the latest capture (display::captureSettings; the current one before the first)
+proc display::capturePeriod {} {
+	if {[llength $display::captureSettings] == 3} {
+		return [lindex $display::captureSettings 2]
+	}
+	return [timebase::getSamplingPeriod]
 }
 
 # display::interpolationChanged
@@ -795,7 +842,7 @@ proc display::interpolationChanged {} {
 	set average::averageStale 1
 	if {($display::displayMode ne "strip") && ($::opMode eq "CircuitGear") && ($timebase::timebaseMode eq "normal")
 			&& ([llength [lindex $scope::scopeData 0]] > 1)} {
-		catch {display::plotData}
+		catch {display::plotData 1}
 		catch {math::updateMath}
 	}
 	display::saveViewSettings
@@ -844,7 +891,7 @@ proc display::loadViewSettings {} {
 proc display::sampleMapping {} {
 	set width [expr {$display::xAxisEnd-$display::xAxisStart}]
 	set pixelTime [expr {10.0*$timebase::timebaseSetting/$width}]
-	set dx [expr {$timebase::sampleIncrement*[timebase::getSamplingPeriod]/$pixelTime}]
+	set dx [expr {$timebase::sampleIncrement*[display::capturePeriod]/$pixelTime}]
 	set x0 [expr {$width*$cursor::timeRatio + $display::xAxisStart - $display::lastTriggerSample*$dx}]
 	return [list $x0 $dx]
 }
@@ -878,6 +925,7 @@ proc display::outOfDate {} {
 	
 	$displayPath.display itemconfigure waveDataA -dash .
 	$displayPath.display itemconfigure waveDataB -dash .
+	set display::traceStale 1
 
 	#Reset the averaging filters
 	average::changeLevels

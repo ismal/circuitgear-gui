@@ -250,7 +250,11 @@ proc scope::processData {data} {
 	set export::exportData [list $dataA $dataB	\
 		[vertical::conversionSnapshot A] [vertical::conversionSnapshot B]	\
 		[timebase::getSamplingRate]]
-	
+	#The same for the display: a redraw of this capture after a setting change (resize, Sin(x)/x
+	#toggle) converts it as it was captured (display::captureVoltages)
+	set display::captureSettings [list [lindex $export::exportData 2] [lindex $export::exportData 3]	\
+		[timebase::getSamplingPeriod]]
+
 
 	if {($::opMode == "CircuitGear") && ($timebase::timebaseMode ne "normal")} {
 		#A capture that arrives in scan / strip chart mode (requested just before switching, or by a

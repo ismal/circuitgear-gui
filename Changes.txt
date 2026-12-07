@@ -72,6 +72,14 @@ Oscilloscope
  The setting is kept for the next start (view.cfg).  The math trace (Tools -> Math Toolbox) is
  interpolated too; A and B are interpolated before they are combined, which Multiply needs.  It
  reuses the points just computed for traces A and B (0.8 instead of 3.6 ms per capture)
+-Digital Average with Sin(x)/x on: the averaged trace is computed from the samples too, not by
+ straight lines between the interpolated points, which made fast signals too small (at 20 us/div:
+ 3% at 200 kHz, 7% at 300 kHz, 12% at 400 kHz; now within 1%)
+-A resize or Sin(x)/x toggle redraws the last capture as it was captured (scale, ground offset,
+ Invert, sample rate), on the current V/div, ground markers and timebase, and keeps it dashed when
+ a setting changed since.  It used the current settings and was drawn solid: after crossing
+ 0.2 <-> 0.5 V/div in Single-Shot the trace came out 10 times too large or small, and after a
+ timebase change at the wrong time scale.  The math trace and cursor times follow the same capture
 -With straight lines between the samples, the first piece of each trace at the left edge was
  extrapolated from two samples off the screen, so at the fast timebases it started at a wrong value
 -The CGM-101's stuck trigger (after Manual Trigger, or a rate change left idle) is detected and undone without unplugging; the stale capture it sends is not shown

@@ -163,8 +163,8 @@ proc math::updateMath {} {
 	set mathData {}
 	
 	#Compute the real life voltage for the A/D readings
-	set voltageA [vertical::sampleVoltages $dataA A]
-	set voltageB [vertical::sampleVoltages $dataB B]
+	set voltageA [display::captureVoltages $dataA A]
+	set voltageB [display::captureVoltages $dataB B]
 	
 	switch $math::mathMode {
 		"add" {

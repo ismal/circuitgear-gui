@@ -411,7 +411,14 @@ proc vertical::sampleScreenVoltage {sample channel} {
 # Input voltages of a list of samples (vertical::convertSampleVoltage of each), converted with one
 # snapshot of the settings instead of looking them up again for every sample
 proc vertical::sampleVoltages {samples channel} {
-	lassign [conversionSnapshot $channel] mid step gnd invert
+	return [snapshotVoltages $samples [conversionSnapshot $channel]]
+}
+
+# vertical::snapshotVoltages
+#
+# Input voltages of a list of samples, converted with a snapshot (vertical::conversionSnapshot)
+proc vertical::snapshotVoltages {samples snapshot} {
+	lassign $snapshot mid step gnd invert
 	set sign [expr {$invert ? -1 : 1}]
 	return [lmap sample $samples {expr {$sign*(($mid-$sample)*$step - $gnd)}}]
 }

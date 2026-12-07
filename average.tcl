@@ -43,9 +43,9 @@ namespace eval average {
 # makes it) is placed on a fixed grid of x positions with the sample spacing, and every grid point
 # is averaged over the last levelsOfAverage frames that reach it (running sums with a count per
 # point).  The grid is anchored on the trigger point; the trigger alignment moves the samples by a
-# fraction of a sample from frame to frame, so each frame is resampled onto the grid: with the
-# sin(x)/x kernel when its points are the samples, by straight lines when they are Sin(x)/x
-# interpolated points (2 pixels apart).  (The average used to add up points by their index: when the jitter correction made
+# fraction of a sample from frame to frame, so each frame is resampled onto the grid from its
+# samples with the sin(x)/x kernel (by straight lines between its points only for a frame whose
+# points don't match the grid).  (The average used to add up points by their index: when the jitter correction made
 # a frame one point longer or shorter the whole history was thrown away, and points at the same
 # index were not at the same x anyway.)
 proc average::updateAverage {plotDataA plotDataB} {
@@ -124,17 +124,20 @@ proc average::averageChannel {ch plot enabled} {
 	set xFirst [lindex $plot 0]
 	set xLast [lindex $plot end-1]
 	set eps [expr {$dx*1e-3}]
-	#When the frame's points are the samples themselves (Sin(x)/x off, or samples 2 pixels apart or
-	#less), they are resampled with the sin(x)/x kernel of interpolation.tcl, from all samples of the
-	#capture.  Straight lines between them low-passed the average: each frame sits a random fraction
-	#of a sample off the grid, and averaging straight-line resampling over that fraction is a
-	#triangle filter.  At 1 MS/s the averaged trace was 3% too small at 100 kHz, 12.5% at 200 kHz and
-	#27% at 300 kHz.  The fraction is the same for every grid point of a frame: one row of weights.
+	#Every grid point is computed from the samples of the capture with the sin(x)/x kernel of
+	#interpolation.tcl, whether the frame's points are the samples themselves (Sin(x)/x off, or
+	#samples 2 pixels apart or less) or Sin(x)/x points L per sample.  Straight lines between the
+	#frame's points low-passed the average: each frame sits a random fraction of a point off the
+	#grid, and averaging straight-line resampling over that fraction is a triangle filter.  On the
+	#samples at 1 MS/s the averaged trace was 3% too small at 100 kHz, 12.5% at 200 kHz and 27% at
+	#300 kHz; on the Sin(x)/x points (half a sample apart at 20 us/div) 3% at 200 kHz, 7% at 300 kHz
+	#and 12% at 400 kHz.  The fraction repeats every L grid points: L rows of weights.
 	#8 samples on each side (drawing uses 16): within 0.5% up to 0.35 of the sample rate and 1.1%
 	#at 0.4 (the input is 7.7 dB down at 400 kHz anyway), at half the time.
 	set raw 0
-	lassign $display::frameSamples interp sx0 sdx screenA screenB boxA boxB
-	if {($interp eq "0") && (abs($sdx-$dx) < $eps)} {
+	lassign $display::frameSamples interp sx0 sdx screenA screenB boxA boxB L
+	if {$L eq ""} {set L 1}
+	if {($L >= 1) && (abs($sdx/$L-$dx) < $eps)} {
 		set raw 1
 		if {$ch eq "A"} {
 			set values $screenA
@@ -145,12 +148,22 @@ proc average::averageChannel {ch plot enabled} {
 		}
 		set H [expr {$display::yAxisEnd-$display::yAxisStart}]
 		set mid [expr {$H/2.0+$display::yAxisStart}]
-		#Grid point k is at sample position t0 + k: sample n0 + k plus the fraction f
+		#Grid point k = q*L + p is at sample position t0 + k/L: sample n0 + q + off(p) plus the
+		#fraction frac(p), with f + p/L = off(p) + frac(p)
 		set t0 [expr {($x0-$sx0)/$sdx}]
 		set f [expr {$t0-floor($t0)}]
 		set n0 [expr {int(round($t0-$f))}]
 		set taps 8
-		set weights [interpolation::weights $f $taps]
+		set offs {}
+		set fracs {}
+		set rows {}
+		for {set p 0} {$p < $L} {incr p} {
+			set g [expr {$f + double($p)/$L}]
+			set off [expr {int(floor($g))}]
+			lappend offs $off
+			lappend fracs [expr {$g-$off}]
+			lappend rows [interpolation::weights [expr {$g-$off}] $taps]
+		}
 		set len [llength $values]
 	}
 	set j 0
@@ -162,7 +175,9 @@ proc average::averageChannel {ch plot enabled} {
 			continue
 		}
 		if {$raw} {
-			set i [expr {$n0+$k}]
+			set p [expr {$k % $L}]
+			set weights [lindex $rows $p]
+			set i [expr {$n0 + $k/$L + [lindex $offs $p]}]
 			set lo [expr {$i-$taps+1}]
 			set hi [expr {$i+$taps}]
 			if {($lo >= 0) && ($hi < $len)} {
@@ -170,7 +185,7 @@ proc average::averageChannel {ch plot enabled} {
 				foreach w $weights s [lrange $values $lo $hi] {set v [expr {$v+$w*$s}]}
 			} else {
 				#Near the ends of the capture (valueAt repeats the end samples)
-				set v [interpolation::valueAt $values [expr {$i+$f}] $weights]
+				set v [interpolation::valueAt $values [expr {$i+[lindex $fracs $p]}] $weights]
 			}
 			lappend row [expr {$mid-$H*$v/$box}]
 			continue
