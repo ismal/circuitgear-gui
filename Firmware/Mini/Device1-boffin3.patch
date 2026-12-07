@@ -1,0 +1,525 @@
+# Device1-boffin3.hex: V1.2.1 + the stuck-trigger fix + 'g' + switchable wrong-slope trigger
+# experiments with per-capture diagnostics.  Experimental: for finding the cause, not for daily use.
+# Build: tclsh tools/patch-firmware.tcl Firmware/Mini/Device1-boffin3.patch
+#
+# What boffin2 showed (docs/CGM-101-firmware.md): its filter (one reading of AC1's output when AC1
+# reports the edge) cut wrong-slope triggers at H 15 but not at H 5 and H 10, and it also throws
+# away real edges, which moves the trigger later.  The slow-rate path, which keeps AC0 on when it
+# arms, fires on the wrong slope too.  This version measures, per capture, what the comparators
+# do between arming and firing, and has the candidate fixes as switches, all off after power-up
+# (so it then triggers like trigfix):
+#   blanking  after arming, wait n microseconds and drop an AC1 edge seen meanwhile ('K': n + 1,
+#             'k': off).  Fast rates: in the AC0 (arm) interrupt; slow rates: where the TCD0
+#             interrupt arms
+#   check     boffin2's filter: ignore an AC1 edge when AC1's output contradicts it ('L': read at
+#             once, 'm': read again 2 microseconds later (fast rates), 'l': off)
+#
+# 'j' answers 'j' + GPIOR0..GPIOR15 (16 bytes), then sets the counts and the last-fire values to 0:
+#   0-1  edges the check found contradicted, fast rates (low, high; counted also with the check off)
+#   2-3  the same, slow rates
+#   4    flags: bit 1 check on, bit 2 check reads after 2 microseconds
+#   5    blanking time in microseconds, 0 = off
+#   6-7  AC1 edges dropped while blanking, fast rates
+#   8-9  the same, slow rates
+#   10-11 TCD1 count when the trigger last armed (TCD1 runs at the CPU clock / 8, 0.25 us)
+#   12-13 TCD1 ticks from arming to the last edge that fired the trigger
+#   14   ACx.STATUS when the trigger last armed (bit 5 AC1's output, bit 4 AC0's)
+#   15   ACx.STATUS when AC1 last reported an edge (fast rates: in its interrupt; slow rates: at the
+#        TCD0 poll that found it)
+# TCD1 and GPIOR0-GPIOR15 are not used by the original firmware.
+#
+# 'g' answers "gBOFFIN 3 trigfix trigfilter trigdiag".
+
+base Device1.hex 02965F
+include Device1-trigfix.patch
+
+data 0x2598 free [ascii "gBOFFIN 3 trigfix trigfilter trigdiag\n"] \
+	"the reply to 'g'"
+
+asm 0x25C0 free {
+; --- 'g': send the text above (routine 0x1A5C sends a 0-terminated string from flash)
+g_cmd:
+	ldi r24, lo8(0x2598)
+	ldi r25, hi8(0x2598)
+	rjmp 0x1A5C
+
+; --- 'j': 'j' + GPIOR0..GPIOR15; 0x1A30 sends r24 and changes only r24 and r25
+j_cmd:
+	ldi r24, 'j'
+	rcall 0x1A30
+	lds r24, 0x0000
+	rcall 0x1A30
+	lds r24, 0x0001
+	rcall 0x1A30
+	lds r24, 0x0002
+	rcall 0x1A30
+	lds r24, 0x0003
+	rcall 0x1A30
+	lds r24, 0x0004
+	rcall 0x1A30
+	lds r24, 0x0005
+	rcall 0x1A30
+	lds r24, 0x0006
+	rcall 0x1A30
+	lds r24, 0x0007
+	rcall 0x1A30
+	lds r24, 0x0008
+	rcall 0x1A30
+	lds r24, 0x0009
+	rcall 0x1A30
+	lds r24, 0x000A
+	rcall 0x1A30
+	lds r24, 0x000B
+	rcall 0x1A30
+	lds r24, 0x000C
+	rcall 0x1A30
+	lds r24, 0x000D
+	rcall 0x1A30
+	lds r24, 0x000E
+	rcall 0x1A30
+	lds r24, 0x000F
+	rcall 0x1A30
+	in r23, 0x3F
+	cli
+	ldi r24, 0
+	out 0x00, r24
+	out 0x01, r24
+	out 0x02, r24
+	out 0x03, r24
+	out 0x06, r24
+	out 0x07, r24
+	out 0x08, r24
+	out 0x09, r24
+	out 0x0C, r24
+	out 0x0D, r24
+	out 0x0E, r24
+	out 0x0F, r24
+	out 0x3F, r23
+	ret
+
+; --- the switches
+L_cmd:
+	in r24, 0x04
+	andi r24, 0xFB
+	ori r24, 0x02
+	out 0x04, r24
+	ret
+m_cmd:
+	in r24, 0x04
+	ori r24, 0x06
+	out 0x04, r24
+	ret
+l_cmd:
+	in r24, 0x04
+	andi r24, 0xF9
+	out 0x04, r24
+	ret
+K_cmd:
+	in r24, 0x05
+	inc r24
+	out 0x05, r24
+	ret
+k_cmd:
+	ldi r24, 0
+	out 0x05, r24
+	ret
+
+; --- wait r25 microseconds (1..255, 33 cycles each at 32 MHz); changes r24, r25
+wait_us:
+	ldi r24, 10
+wait_in:
+	dec r24
+	brne wait_in
+	dec r25
+	brne wait_us
+	ret
+
+; --- ACB.AC0 interrupt (vector 36, arms the trigger on channel A), replaces 0x0FB2:
+; the same three writes (AC0 off, both flags cleared, AC1 interrupt on at high level), with the
+; arming time and status kept and the blanking in between
+arm_b:
+	push r24
+	in r24, 0x3F
+	push r24
+	push r25
+	lds r24, 0x0397
+	out 0x0E, r24
+	ldi r24, 0x04
+	sts 0x0940, r24         ; TCD1 counting at clk/8 (no change once it runs)
+	lds r24, 0x0960
+	out 0x0A, r24
+	lds r24, 0x0961
+	out 0x0B, r24
+	ldi r24, 0
+	sts 0x0390, r24         ; AC0CTRL = 0, as the original
+	lds r24, 0x0397
+	ori r24, 0x03
+	sts 0x0397, r24         ; AC0IF and AC1IF cleared, as the original
+	in r25, 0x05
+	tst r25
+	breq arm_b_on
+	rcall wait_us
+	lds r24, 0x0397
+	sbrs r24, 1
+	rjmp arm_b_on
+	ldi r24, 0x02
+	sts 0x0397, r24         ; an AC1 edge while blanking: drop it, count it
+	in r24, 0x06
+	subi r24, 0xFF
+	out 0x06, r24
+	in r24, 0x07
+	sbci r24, 0xFF
+	out 0x07, r24
+arm_b_on:
+	lds r24, 0x0391
+	ori r24, 0x30
+	sts 0x0391, r24         ; AC1 interrupt at high level, as the original
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- ACA.AC0 interrupt (vector 68, channel B), replaces 0x0F6C
+arm_a:
+	push r24
+	in r24, 0x3F
+	push r24
+	push r25
+	lds r24, 0x0387
+	out 0x0E, r24
+	ldi r24, 0x04
+	sts 0x0940, r24
+	lds r24, 0x0960
+	out 0x0A, r24
+	lds r24, 0x0961
+	out 0x0B, r24
+	ldi r24, 0
+	sts 0x0380, r24
+	lds r24, 0x0387
+	ori r24, 0x03
+	sts 0x0387, r24
+	in r25, 0x05
+	tst r25
+	breq arm_a_on
+	rcall wait_us
+	lds r24, 0x0387
+	sbrs r24, 1
+	rjmp arm_a_on
+	ldi r24, 0x02
+	sts 0x0387, r24
+	in r24, 0x06
+	subi r24, 0xFF
+	out 0x06, r24
+	in r24, 0x07
+	sbci r24, 0xFF
+	out 0x07, r24
+arm_a_on:
+	lds r24, 0x0381
+	ori r24, 0x30
+	sts 0x0381, r24
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- ACB.AC1 interrupt (vector 37, fires the trigger on channel A), before the original 0x1046
+filt_b:
+	push r24
+	in r24, 0x3F
+	push r24
+	push r25
+	push r23
+	lds r24, 0x0397         ; ACB.STATUS now
+	out 0x0F, r24
+	in r25, 0x04
+	sbrs r25, 2
+	rjmp filt_b_judge
+	ldi r25, 2              ; 'm': read again 2 microseconds later
+	rcall wait_us
+	lds r24, 0x0397
+filt_b_judge:
+	lds r25, 0x0391         ; AC1CTRL: INTMODE 11 rising (bit 6 set), 10 falling
+	sbrs r25, 6
+	rjmp filt_b_fall
+	sbrs r24, 5             ; rising edge: AC1's output should be 1
+	rjmp filt_b_bad
+	rjmp filt_b_ok
+filt_b_fall:
+	sbrc r24, 5             ; falling edge: AC1's output should be 0
+	rjmp filt_b_bad
+filt_b_ok:
+	lds r24, 0x0960         ; ticks since arming
+	lds r25, 0x0961
+	in r23, 0x0A
+	sub r24, r23
+	in r23, 0x0B
+	sbc r25, r23
+	out 0x0C, r24
+	out 0x0D, r25
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x1046
+filt_b_bad:
+	in r24, 0x00
+	subi r24, 0xFF
+	out 0x00, r24
+	in r24, 0x01
+	sbci r24, 0xFF
+	out 0x01, r24
+	in r24, 0x04
+	sbrs r24, 1             ; check off: fire anyway
+	rjmp filt_b_ok
+	pop r23                 ; check on: ignore the edge (its flag was cleared when the interrupt
+	pop r25                 ; started), the trigger stays armed
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- ACA.AC1 interrupt (vector 69, channel B), before the original 0x0FF8
+filt_a:
+	push r24
+	in r24, 0x3F
+	push r24
+	push r25
+	push r23
+	lds r24, 0x0387
+	out 0x0F, r24
+	in r25, 0x04
+	sbrs r25, 2
+	rjmp filt_a_judge
+	ldi r25, 2
+	rcall wait_us
+	lds r24, 0x0387
+filt_a_judge:
+	lds r25, 0x0381
+	sbrs r25, 6
+	rjmp filt_a_fall
+	sbrs r24, 5
+	rjmp filt_a_bad
+	rjmp filt_a_ok
+filt_a_fall:
+	sbrc r24, 5
+	rjmp filt_a_bad
+filt_a_ok:
+	lds r24, 0x0960
+	lds r25, 0x0961
+	in r23, 0x0A
+	sub r24, r23
+	in r23, 0x0B
+	sbc r25, r23
+	out 0x0C, r24
+	out 0x0D, r25
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	jmp 0x0FF8
+filt_a_bad:
+	in r24, 0x00
+	subi r24, 0xFF
+	out 0x00, r24
+	in r24, 0x01
+	sbci r24, 0xFF
+	out 0x01, r24
+	in r24, 0x04
+	sbrs r24, 1
+	rjmp filt_a_ok
+	pop r23
+	pop r25
+	pop r24
+	out 0x3F, r24
+	pop r24
+	reti
+
+; --- Slow rates, arming in the TCD0 interrupt: "lds r24,ACx.STATUS / ori r24,3 / sts ACx.STATUS"
+; clears both flags after AC0 armed.  sarm_a/sarm_b replace the lds: keep the arming time and
+; status, clear the flags, blank, and return STATUS, which the original then writes back with bits 0
+; and 1 set (clearing the flags once more).  Only r24 and r25 are used.
+sarm_a:
+	push r25
+	lds r24, 0x0387
+	out 0x0E, r24
+	ldi r24, 0x04
+	sts 0x0940, r24
+	lds r24, 0x0960
+	out 0x0A, r24
+	lds r24, 0x0961
+	out 0x0B, r24
+	lds r24, 0x0387
+	ori r24, 0x03
+	sts 0x0387, r24
+	in r25, 0x05
+	tst r25
+	breq sarm_a_end
+	rcall wait_us
+	lds r24, 0x0387
+	sbrs r24, 1
+	rjmp sarm_a_end
+	in r24, 0x08
+	subi r24, 0xFF
+	out 0x08, r24
+	in r24, 0x09
+	sbci r24, 0xFF
+	out 0x09, r24
+sarm_a_end:
+	pop r25
+	lds r24, 0x0387
+	ret
+
+sarm_b:
+	push r25
+	lds r24, 0x0397
+	out 0x0E, r24
+	ldi r24, 0x04
+	sts 0x0940, r24
+	lds r24, 0x0960
+	out 0x0A, r24
+	lds r24, 0x0961
+	out 0x0B, r24
+	lds r24, 0x0397
+	ori r24, 0x03
+	sts 0x0397, r24
+	in r25, 0x05
+	tst r25
+	breq sarm_b_end
+	rcall wait_us
+	lds r24, 0x0397
+	sbrs r24, 1
+	rjmp sarm_b_end
+	in r24, 0x08
+	subi r24, 0xFF
+	out 0x08, r24
+	in r24, 0x09
+	sbci r24, 0xFF
+	out 0x09, r24
+sarm_b_end:
+	pop r25
+	lds r24, 0x0397
+	ret
+
+; --- Slow rates, firing: the TCD0 interrupt reads ACx.STATUS and fires when AC1IF (bit 1) is set.
+; chk_a/chk_b replace that read: r24 = STATUS, with bit 1 cleared (and the hardware flag cleared)
+; for an edge the check ignores.  Keeps the status and the ticks since arming of an edge it reports.
+chk_a:
+	lds r24, 0x0387
+	sbrs r24, 1             ; no edge since arming: as before
+	ret
+	push r25
+	push r23
+	out 0x0F, r24
+	lds r25, 0x0381
+	sbrs r25, 6
+	rjmp chk_a_fall
+	sbrs r24, 5
+	rjmp chk_a_bad
+	rjmp chk_a_ok
+chk_a_fall:
+	sbrc r24, 5
+	rjmp chk_a_bad
+chk_a_ok:
+	push r24
+	lds r24, 0x0960
+	lds r25, 0x0961
+	in r23, 0x0A
+	sub r24, r23
+	in r23, 0x0B
+	sbc r25, r23
+	out 0x0C, r24
+	out 0x0D, r25
+	pop r24
+	pop r23
+	pop r25
+	ret
+chk_a_bad:
+	in r25, 0x02
+	subi r25, 0xFF
+	out 0x02, r25
+	in r25, 0x03
+	sbci r25, 0xFF
+	out 0x03, r25
+	in r25, 0x04
+	sbrs r25, 1             ; check off: report the edge
+	rjmp chk_a_ok
+	ldi r25, 0x02           ; clear AC1IF (write 1)
+	sts 0x0387, r25
+	andi r24, 0xFD          ; and report no edge
+	pop r23
+	pop r25
+	ret
+
+chk_b:
+	lds r24, 0x0397
+	sbrs r24, 1
+	ret
+	push r25
+	push r23
+	out 0x0F, r24
+	lds r25, 0x0391
+	sbrs r25, 6
+	rjmp chk_b_fall
+	sbrs r24, 5
+	rjmp chk_b_bad
+	rjmp chk_b_ok
+chk_b_fall:
+	sbrc r24, 5
+	rjmp chk_b_bad
+chk_b_ok:
+	push r24
+	lds r24, 0x0960
+	lds r25, 0x0961
+	in r23, 0x0A
+	sub r24, r23
+	in r23, 0x0B
+	sbc r25, r23
+	out 0x0C, r24
+	out 0x0D, r25
+	pop r24
+	pop r23
+	pop r25
+	ret
+chk_b_bad:
+	in r25, 0x02
+	subi r25, 0xFF
+	out 0x02, r25
+	in r25, 0x03
+	sbci r25, 0xFF
+	out 0x03, r25
+	in r25, 0x04
+	sbrs r25, 1
+	rjmp chk_b_ok
+	ldi r25, 0x02
+	sts 0x0397, r25
+	andi r24, 0xFD
+	pop r23
+	pop r25
+	ret
+} "commands g, j, L, m, l, K, k; arming, firing and the diagnostics"
+
+# Command jump table (0x232: one word address per first character from '*' to 's'); these
+# pointed to the "Unknown command" reply at 0x24B8 (word 0x125C)
+data 0x02AC {5C 12} [pmword [label g_cmd]] "table entry 'g' (0x67)"
+data 0x02B2 {5C 12} [pmword [label j_cmd]] "table entry 'j' (0x6A)"
+data 0x0276 {5C 12} [pmword [label L_cmd]] "table entry 'L' (0x4C)"
+data 0x02B8 {5C 12} [pmword [label m_cmd]] "table entry 'm' (0x6D)"
+data 0x02B6 {5C 12} [pmword [label l_cmd]] "table entry 'l' (0x6C)"
+data 0x0274 {5C 12} [pmword [label K_cmd]] "table entry 'K' (0x4B)"
+data 0x02B4 {5C 12} [pmword [label k_cmd]] "table entry 'k' (0x6B)"
+
+# Interrupt vectors: rjmp to the handler + nop -> jmp to the new code
+asm 0x0090 {90 C7 00 00} {jmp arm_b} "vector 36, ACB.AC0 (arms the trigger on channel A): was rjmp 0x0FB2 / nop"
+asm 0x0094 {D8 C7 00 00} {jmp filt_b} "vector 37, ACB.AC1 (fires it on channel A): was rjmp 0x1046 / nop"
+asm 0x0110 {2D C7 00 00} {jmp arm_a} "vector 68, ACA.AC0 (arms it on channel B): was rjmp 0x0F6C / nop"
+asm 0x0114 {71 C7 00 00} {jmp filt_a} "vector 69, ACA.AC1 (fires it on channel B): was rjmp 0x0FF8 / nop"
+
+# Slow rates, in the TCD0 interrupt
+asm 0x144C {80 91 87 03} {call sarm_a} "slow-rate arming, ACA: was lds r24,0x0387"
+asm 0x146A {80 91 97 03} {call sarm_b} "slow-rate arming, ACB: was lds r24,0x0397"
+asm 0x14D0 {80 91 87 03} {call chk_a} "slow-rate fire test, ACA: was lds r24,0x0387"
+asm 0x14E4 {80 91 97 03} {call chk_b} "slow-rate fire test, ACB: was lds r24,0x0397"

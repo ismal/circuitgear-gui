@@ -56,15 +56,16 @@
 
 namespace eval display {
 
-#Scope Display Geometry
-set minimumGraphWidth 400
-set minimumGraphHeight 400
-set graphWidth 400
-set graphHeight 400
+#Scope Display Geometry.  The plot area is 4:3 (wider than high), 10 x 10 divisions: the width
+#follows from the height (display::widthForHeight)
 set leftMargin 20
 set rightMargin 20
 set bottomMargin 15
 set topMargin 15
+set minimumGraphHeight 400
+set graphHeight 400
+set graphWidth [expr {round(($graphHeight-$topMargin-$bottomMargin)*4/3.0)+$leftMargin+$rightMargin}]
+set minimumGraphWidth $graphWidth
 set yAxisStart $topMargin
 set yAxisEnd [expr {$graphHeight-$bottomMargin}]
 set xAxisStart $leftMargin
@@ -85,11 +86,12 @@ set frameSamples {1}
 #when the frame wasn't interpolated (set by plotData)
 set interpCache {}
 
-#Grid Parameters
-set axisColor black
-set backgroundColor white
-set xGridColor "slate gray"
-set yGridColor "slate gray"
+#Grid Parameters: an analog CRT look (resetColorDefaults sets the same; color.cfg overrides them).
+#axisColor is the border, the centre lines and the ticks
+set axisColor "#2c7a57"
+set backgroundColor "#06140f"
+set xGridColor "#1b5640"
+set yGridColor "#1b5640"
 set xGridEnabled 1
 set yGridEnabled 1
 
@@ -315,10 +317,8 @@ proc display::resizeDisplay {w h} {
 		set display::graphHeight $display::minimumGraphHeight
 	}
 	
-	#Make sure the display is square
-	if {$display::graphHeight!=$display::graphWidth} {
-		set display::graphWidth $display::graphHeight
-	}
+	#Keep the plot area 4:3: the width follows from the height
+	set display::graphWidth [display::widthForHeight $display::graphHeight]
 
 	#Resize the scope display and the strip chart
 	[getDisplayPath].display configure -width $display::graphWidth -height $display::graphHeight
@@ -365,6 +365,13 @@ proc display::resizeDisplay {w h} {
 		catch {math::updateMath}
 	}
 
+}
+
+# display::widthForHeight
+#
+# The display width for a display height h that makes the plot area (inside the margins) 4:3
+proc display::widthForHeight {h} {
+	expr {round(($h-$display::topMargin-$display::bottomMargin)*4/3.0)+$display::leftMargin+$display::rightMargin}
 }
 
 # display::moveGripper
@@ -430,69 +437,67 @@ proc display::drawAxes {} {
 		-tag axis	\
 		-fill $display::axisColor
 		
-	#Draw the X-Grid
+	#The graticule: solid division lines in the grid colors, the centre lines in the border color,
+	#and ticks every 1/5 division on the centre lines and along all four edges
+	set x0 $display::xAxisStart; set x1 $display::xAxisEnd
+	set y0 $display::yAxisStart; set y1 $display::yAxisEnd
+	set w [expr {$x1-$x0}]; set h [expr {$y1-$y0}]
+	set xc [expr {$x0+$w/2.0}]; set yc [expr {$y0+$h/2.0}]
+	#Tick length: on each side of the centre lines, and inward from the edges
+	set tick [expr {max(3, round($h/100.0))}]
+
+	#Vertical division lines, the vertical centre line and the ticks along the time axis
 	$displayPath delete xAxisGrid
 	if {$display::xGridEnabled} {
-		for {set i 1} {$i <10} {incr i} {
-			set x [expr {$display::xAxisStart + ($i/10.0)*($display::xAxisEnd-$display::xAxisStart)}]
-			$displayPath create line	\
-				$x $display::yAxisStart	\
-				$x $display::yAxisEnd	\
+		for {set i 1} {$i < 10} {incr i} {
+			if {$i == 5} continue
+			set x [expr {$x0 + ($i/10.0)*$w}]
+			$displayPath create line $x $y0 $x $y1	\
 				-tag xAxisGrid	\
-				-fill $display::xGridColor	\
-				-dash ".."
+				-fill $display::xGridColor
+		}
+		$displayPath create line $xc $y0 $xc $y1	\
+			-tag xAxisGrid	\
+			-fill $display::axisColor
+		for {set i 1} {$i < 50} {incr i} {
+			if {$i % 5 == 0} continue
+			set x [expr {$x0 + $w/50.0*$i}]
+			foreach {ya yb} [list [expr {$yc-$tick}] [expr {$yc+$tick+1}] $y0 [expr {$y0+$tick}] $y1 [expr {$y1-$tick}]] {
+				$displayPath create line $x $ya $x $yb	\
+					-tag xAxisGrid	\
+					-fill $display::axisColor
+			}
 		}
 	}
-	
-	#Draw the Y-Grid
+
+	#Horizontal division lines, the horizontal centre line and the ticks along the volts axis
 	$displayPath delete yAxisGrid
 	if {$display::yGridEnabled} {
 		for {set i 1} {$i < 10} {incr i} {
-			set y [expr {$display::yAxisStart + ($i/10.0)*($display::yAxisEnd-$display::yAxisStart)}]
-			$displayPath create line	\
-				$display::xAxisStart $y	\
-				$display::xAxisEnd $y	\
+			if {$i == 5} continue
+			set y [expr {$y0 + ($i/10.0)*$h}]
+			$displayPath create line $x0 $y $x1 $y	\
 				-tag yAxisGrid	\
-				-fill $display::yGridColor	\
-				-dash ".."
+				-fill $display::yGridColor
 		}
-	}
-	
-	#Draw y-axes and minor tick marks
-	if {$display::xGridEnabled} {
-		$displayPath create line	\
-			[expr {$display::xAxisStart+($display::xAxisEnd-$display::xAxisStart)/2.0}] $display::yAxisStart	\
-			[expr {$display::xAxisStart+($display::xAxisEnd-$display::xAxisStart)/2.0}] $display::yAxisEnd	\
-			-tag xAxisGrid	\
-			-fill $display::xGridColor	
-		set tickLeft [expr {$display::xAxisStart+($display::xAxisEnd-$display::xAxisStart)/2.0-($display::xAxisEnd-$display::xAxisStart)/100.0}]
-		set tickRight [expr {$display::xAxisStart+($display::xAxisEnd-$display::xAxisStart)/2.0+($display::xAxisEnd-$display::xAxisStart)/100.0}]
-		for {set i 1} {$i < 50} {incr i} {
-			$displayPath create line	\
-				$tickLeft [expr {$display::yAxisStart+($display::yAxisEnd-$display::yAxisStart)/50.0*$i}]	\
-				$tickRight [expr {$display::yAxisStart+($display::yAxisEnd-$display::yAxisStart)/50.0*$i}]	\
-				-fill $display::xGridColor	\
-				-tag xAxisGrid
-		}
-	}
-	
-	#Draw x-axes and minor tick marks
-	if {$display::yGridEnabled} {
-		$displayPath create line	\
-			$display::xAxisStart [expr {$display::yAxisStart+($display::yAxisEnd-$display::yAxisStart)/2.0}]	\
-			$display::xAxisEnd [expr {$display::yAxisStart+($display::yAxisEnd-$display::yAxisStart)/2.0}]	\
+		$displayPath create line $x0 $yc $x1 $yc	\
 			-tag yAxisGrid	\
-			-fill $display::yGridColor	
-		set tickTop [expr {$display::yAxisStart+($display::yAxisEnd-$display::yAxisStart)/2.0-($display::yAxisEnd-$display::yAxisStart)/100.0}]
-		set tickBottom [expr {$display::yAxisStart+($display::yAxisEnd-$display::yAxisStart)/2.0+($display::yAxisEnd-$display::yAxisStart)/100.0}]
+			-fill $display::axisColor
 		for {set i 1} {$i < 50} {incr i} {
-			$displayPath create line	\
-				[expr {$display::xAxisStart+($display::xAxisEnd-$display::xAxisStart)/50.0*$i}] $tickTop \
-				[expr {$display::xAxisStart+($display::xAxisEnd-$display::xAxisStart)/50.0*$i}] $tickBottom	\
-				-fill $display::yGridColor	\
-				-tag yAxisGrid
+			if {$i % 5 == 0} continue
+			set y [expr {$y0 + $h/50.0*$i}]
+			foreach {xa xb} [list [expr {$xc-$tick}] [expr {$xc+$tick+1}] $x0 [expr {$x0+$tick}] $x1 [expr {$x1-$tick}]] {
+				$displayPath create line $xa $y $xb $y	\
+					-tag yAxisGrid	\
+					-fill $display::axisColor
+			}
 		}
 	}
+
+	#Keep the graticule under the traces and cursors that are already drawn
+	$displayPath lower yAxisGrid
+	$displayPath lower xAxisGrid
+	$displayPath lower axis
 
 }
 
@@ -1975,28 +1980,29 @@ proc display::readColorSettings {} {
 
 proc display::resetColorDefaults {} {
 	
-	display::applyBackground white
-	.color.colors.backgroundButton configure -background white
-	
-	set display::xGridColor grey
-	display::drawAxes
-	.color.colors.xGridButton configure -background grey
-	
-	set display::yGridColor grey
-	display::drawAxes
-	.color.colors.yGridButton configure -background grey
+	#The analog CRT look (see the Grid Parameters at the top)
+	display::applyBackground "#06140f"
+	.color.colors.backgroundButton configure -background "#06140f"
 
-	set display::axisColor black
+	set display::xGridColor "#1b5640"
 	display::drawAxes
-	.color.colors.borderButton configure -background black
-	
-	set display::channelAColor red
-	.color.traces.aButton configure -background red
+	.color.colors.xGridButton configure -background "#1b5640"
+
+	set display::yGridColor "#1b5640"
+	display::drawAxes
+	.color.colors.yGridButton configure -background "#1b5640"
+
+	set display::axisColor "#2c7a57"
+	display::drawAxes
+	.color.colors.borderButton configure -background "#2c7a57"
+
+	set display::channelAColor yellow
+	.color.traces.aButton configure -background yellow
 	cursor::reDrawChAGndCursor
 	cursor::toggleChACursor; cursor::toggleChACursor
 
-	set display::channelBColor blue
-	.color.traces.bButton configure -background blue
+	set display::channelBColor cyan
+	.color.traces.bButton configure -background cyan
 	cursor::reDrawChBGndCursor
 	cursor::toggleChBCursor; cursor::toggleChBCursor
 	

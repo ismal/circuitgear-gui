@@ -304,6 +304,8 @@ Changes to the firmware are made as patches to the original `Device1.hex`, not b
 | `Device1-trigfix.hex` | `Device1-trigfix.patch` | stuck trigger fixed (20 bytes) | `265C88` |
 | `Device1-boffin1.hex` | `Device1-boffin1.patch` | trigfix + the `g` command (46 bytes) | `5CF81B` |
 | `Device1-boffin2.hex` | `Device1-boffin2.patch` | trigfix + `g` + the wrong-slope trigger filter, experimental (396 bytes) | `8B3E1B` |
+| `Device1-boffin3.hex` | `Device1-boffin3.patch` | trigfix + `g` + switchable trigger experiments and diagnostics, all off at power-up | `99B9F9` |
+| `Device1-boffin4.hex` | `Device1-boffin4.patch` | boffin3 + comparator hysteresis switches and quiet arming, all off at power-up | `00827E` |
 
 All of them still answer `i` with `V1.2.1`. The GUI's version check compares that word (`firmware::checkFirmware`), so a different version would make the GUI offer the original file as an "upgrade". `g` tells them apart instead.
 
@@ -332,6 +334,26 @@ It prints every patch disassembled (old and new), and the CRC. It does not repla
 | 25 | 0 of 121 | 0 of 120 |
 
 It counts about one mismatching edge per capture even where every capture is right (H 25), and with the filter on hundreds to thousands per 40 captures: the comparator output flickers while the signal crosses, so one reading also throws away real edges. A filter that reads several times over a few µs is the next step.
+
+**Trigger experiments (`Device1-boffin3.hex`, `Device1-boffin4.hex`, diagnostic).** Both power up with every switch off, which behaves like trigfix. The GUI doesn't send the switches; test scripts do, and must restore `l k J V` at the end. `j` answers `j` + GPIOR0–15 (counters, flags, arm time and arm-to-fire time on TCD1 at 0.25 µs per tick, comparator STATUS at arm and at fire); the patch lists give the layout.
+
+| Command | Switch |
+|---|---|
+| `L` / `m` / `l` | AC1 output check on the edge / check after 2 µs / off |
+| `K` / `k` | blanking after arming +1 µs / off |
+| `J` / `I` / `G` | comparator hysteresis large (original) / small / none (boffin4) |
+| `U` / `V` | quiet arming on / off: both comparators stay set up, arming only clears a flag (boffin4) |
+
+Measured on the tested device (A, rising, 20 kHz at 20 µs/div, 1 kHz at 200 µs/div, 50 Hz at 10 ms/div, about 54 and 141 mV p-p at 10 mV/div, 30 captures each), captures that fired on the falling slope:
+
+| H | large (original) | small | none | quiet | quiet + 4 µs blanking |
+|---|---|---|---|---|---|
+| 5 | 135 of 180 | 120 | 99 | 144 | 125 |
+| 10 | 136 of 180 | 111 | 113 | 82 | 105 |
+| 15 | 109 of 180 | 104 | 101 | 64 | 61 |
+| 25 | 0 of 92 | 119 of 180 | 109 of 180 | 0 of 90 | 0 of 95 |
+
+At H 25 the 54 mV signal doesn't trigger at all. Quiet arming removes the wrong slope for the 20 kHz signal at H 10–15 (0–4 of 30, was about 25), but not at 1 kHz or 50 Hz. Blanking only moves the wrong edge a few µs later. In most wrong captures AC1 already reads above the level at the moment AC0 arms: on a slow slope the comparators see more noise than the band, which the A/D path (filtered, 0.75 steps rms) doesn't show. A likely source is the thresholds themselves: they are the CH1 outputs of DACA and DACB in dual-channel sample-and-hold mode (`TIMCTRL = 0x50`), refreshed alternately with the front-end offset on CH0 about every µs. So firmware can't fix it; the GUI moves a wrong-slope capture to the next right edge (`display::triggerCrossing`).
 
 ## Clock and bandwidth (measured)
 

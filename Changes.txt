@@ -113,6 +113,14 @@ CGM-101 firmware (optional)
  wrong-slope triggers at H 15 from 163 to 18 of 240, but not enough at H 5 and H 10
 -tools/patch-firmware.tcl has a small AVR assembler for patch code ("asm" in a patch list),
  checked against the disassembler on every instruction of Device1.hex (-selftest)
+-Firmware/Mini/Device1-boffin3.hex and Device1-boffin4.hex (diagnostic): switchable trigger
+ experiments (filter, settle check, blanking, comparator hysteresis, quiet arming), all off at
+ power-up, and per-capture diagnostics read with 'j'.  Result: no firmware switch stops the
+ wrong-slope trigger on slow signals at small H (the comparators see more noise than the band);
+ quiet arming only helps fast signals.  The GUI's realignment (display::triggerCrossing) stays
+ the fix; the GUI does not use the switches
+-The oscilloscope screen has a CRT look: dark green background, solid 10x10 graticule with
+ centre lines and 1/5-division ticks, and a 4:3 plot area (the width follows the height)
 
 Offset calibration
 -Auto-Calibrate can be cancelled, stops when no capture arrives, and restores the previous offsets when cancelled

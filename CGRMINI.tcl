@@ -126,8 +126,9 @@ namespace eval usbSerial {
 	#1 while the 'g' query waits for its answer (::usbSerial::processResponse)
 	variable patchQuery 0
 	variable patchReply ""
-	#the answer to 'j' (usbSerial::readTriggerFilter)
+	#the answer to 'j' (usbSerial::readTriggerFilter), and its length in bytes after the 'j'
 	variable filterStats ""
+	variable filterReplyLength 5
 }
 
 # usbSerial::queryFirmwarePatch
@@ -162,20 +163,21 @@ proc usbSerial::firmwareHas {feature} {
 
 # usbSerial::readTriggerFilter
 #
-# Firmware with the trigger filter (feature trigfilter, Firmware/Mini/Device1-boffin2.patch): the
-# number of trigger edges it found contradicted by the comparator's output since the last call, at
-# the fast and at the slow sample rates, and whether the filter is off ('l') or on ('L', the default).
-# Returns {fast slow filterOff}, or "" without an answer.  For tests and diagnostics.
+# Firmware with the trigger filter (feature trigfilter): the bytes of the answer to 'j', which
+# then sets its counts to 0.  Firmware/Mini/Device1-boffin2.patch: 5 bytes (counts of trigger edges
+# the comparator's output contradicted at the fast and slow rates, low byte first, and the flags);
+# with the feature trigdiag (Device1-boffin3.patch) 16 bytes, GPIOR0-GPIOR15, listed there.
+# Returns "" without an answer.  For tests and diagnostics.
 proc usbSerial::readTriggerFilter {} {
 	if {![usbSerial::firmwareHas trigfilter]} {return ""}
+	set usbSerial::filterReplyLength [expr {[usbSerial::firmwareHas trigdiag] ? 16 : 5}]
 	set usbSerial::filterStats ""
 	sendCommand j
 	set timeoutId [after 500 {set usbSerial::filterStats timeout}]
 	vwait usbSerial::filterStats
 	after cancel $timeoutId
 	if {$usbSerial::filterStats eq "timeout"} {return ""}
-	lassign $usbSerial::filterStats fl fh sl sh flags
-	return [list [expr {$fh*256 + $fl}] [expr {$sh*256 + $sl}] [expr {$flags & 1}]]
+	return $usbSerial::filterStats
 }
 
 # timebase::getSamplingRate
@@ -308,10 +310,11 @@ proc ::usbSerial::processResponse {} {
 				puts "Device: $line"
 			}
 		} "j" {
-			#Trigger filter counts (usbSerial::readTriggerFilter): j + 5 bytes
-			if {$responseLength >= 6} {
-				set usbSerial::filterStats [lrange $usbSerial::receivedData 1 5]
-				set usbSerial::receivedData [lrange $usbSerial::receivedData 6 end]
+			#Trigger filter counts (usbSerial::readTriggerFilter): j + 5 or 16 bytes
+			set n $usbSerial::filterReplyLength
+			if {$responseLength >= $n+1} {
+				set usbSerial::filterStats [lrange $usbSerial::receivedData 1 $n]
+				set usbSerial::receivedData [lrange $usbSerial::receivedData $n+1 end]
 			} else {
 				return
 			}
