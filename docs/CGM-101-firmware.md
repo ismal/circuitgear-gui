@@ -294,6 +294,8 @@ Without a correction the trace would jump sideways by half a period on most capt
 
 **Where the edge lands.** On a triggered capture the level crossing comes *after* the trigger point, by about 1–10 samples for the signals the GUI test used and by 20–30 samples for a slow edge (1 kHz sine at 250 kHz). A larger `H` moves it closer.
 
+**A time slip in the capture before the trigger point (1 and 2 ms/div).** Measured 2026-12-07 with the generator's 870 Hz sine on A, Auto trigger: at 52 kS/s (1 ms/div) and 26 kS/s (2 ms/div) the samples after a point 30–60 samples before the trigger point (sample 512) are 0.85–0.9 sample periods later than the samples before it predict, in every capture; the point moves from capture to capture. On the screen this is invisible (under one sample), but it spreads the fundamental in a spectrum: about −39 dBc five bins either side, and about −50 dBc at the second harmonic, so distortion measured from such captures is wrong. At 63.6 kS/s (0.5 ms/div) no slip shows. Not investigated in the code yet.
+
 ## Patched firmware
 
 Changes to the firmware are made as patches to the original `Device1.hex`, not by rebuilding it (there is no source). Each patched file has a patch list next to it in `Firmware/Mini/`:

@@ -277,6 +277,10 @@ proc ::wave::buildWave {} {
 			}
 			}
 
+	button $wavePath.wave.precise	\
+		-text "Precise Sine..."	\
+		-command {::wave::preciseSine}
+
 
 	grid $wavePath.wave.waveDisplay -row 0 -column 0
 	grid $wavePath.wave.freqDisplay -row 1 -column 0
@@ -288,6 +292,7 @@ proc ::wave::buildWave {} {
 	grid $wavePath.wave.custom -row 7 -column 0 -sticky we
 	grid $wavePath.wave.loadCustom -row 8 -column 0 -sticky we
 	grid $wavePath.wave.saveCustom -row 9 -column 0 -sticky we
+	grid $wavePath.wave.precise -row 10 -column 0 -sticky we
 
 	#Sweep controls 
 	frame $wavePath.sweep	\
@@ -381,6 +386,12 @@ proc ::wave::sendFrequency {freq} {
 	set freqOutput [expr {round($freq*$frequencyCalibration/$ddsResolution)}]
 	
 	if {($::deviceType=="mini")||($::deviceType=="sig")} {
+		#A frequency that shows as one of the even-step frequencies (wave::preciseSine) gets its
+		#power-of-two word exactly: rounding from the 0.1 Hz display can be a count off (868.1 Hz
+		#gave 4097), which spreads the table's errors between the harmonics
+		set even [wave::evenStepWord $freq]
+		if {$even ne ""} {set freqOutput $even}
+
 		set byte2 [expr {round(floor($freqOutput/pow(2,16)))}]
 		set freqOutput [expr {$freqOutput%round(pow(2,16))}]
 		
@@ -585,7 +596,7 @@ proc ::wave::programWaveform {fileName} {
 		#Disable all waveform buttons while the samples are being sent.  The loop below calls
 		#update, so Noise or Load Custom pressed meanwhile used to start a second upload whose
 		#samples got mixed with this one; the busy flag also guards against any other caller.
-		set buttons {sine square triangle sawtooth custom noise loadCustom saveCustom}
+		set buttons {sine square triangle sawtooth custom noise loadCustom saveCustom precise}
 		foreach b $buttons {$wavePath.wave.$b configure -state disabled}
 		set ::wave::uploading 1
 
@@ -903,6 +914,172 @@ proc wave::resendGenerator {} {
 	}
 	wave::sendFrequency $wave::waveFrequency
 	wave::adjustAmplitude [$w.amp.ampSlider get]
+}
+
+# Precise sine for distortion (THD) measurements (CGM-101)
+#----------------------------------------------------------
+# The generator plays its 256-entry, 8-bit table through a 24-bit phase accumulator: the GUI's
+# 0.2119 Hz per count is a 32 MHz/9 clock over 2^24, and the top 8 bits pick the entry.  When the
+# frequency word is a power of two, every entry lasts the same number of clock ticks and the output
+# repeats exactly every period, so the table's rounding errors land on exact harmonics (and on
+# images around harmonic 256), with nothing between them.  At other words (e.g. exactly 1 kHz) the
+# entries last 1 tick more or less from one period to the next, which adds spurs between the
+# harmonics.  The tables in "Example Waveforms/Mini/Precise Sine" are half-wave symmetric (the
+# table adds no even harmonics) and keep the odd harmonics up to the analyser's bandwidth as small
+# as 8 bits allow, by moving the rounding errors to the harmonics above (tools/sine-table.tcl;
+# figures for an ideal converter, the real one adds its own).  Loaded into working memory with WC
+# like Load Custom; nothing is saved in the device.
+
+set wave::preciseDir "./Example Waveforms/Mini/Precise Sine"
+#Tables kept clean up to harmonic 5, 11, 23, 47 and 95; above that all harmonics are in the band
+#and plain rounding is best
+set wave::preciseTables {5 11 23 47 95}
+#The dialog's choices (frequency word 2^preciseK, analyser bandwidth in Hz) and its result text.
+#Created here: inside the wave procs a new "wave::x" would be looked up as ::wave::wave::x.
+set wave::preciseK 12
+set wave::preciseBand 20000
+set wave::preciseText ""
+
+# The frequency of the power-of-two word 2^k (Hz), with the GUI's frequency calibration
+proc wave::evenStepFrequency {k} {
+	expr {(1 << $k)*32.0e6/9.0/16777216.0/$wave::frequencyCalibration}
+}
+
+# The power-of-two frequency word whose frequency shows as $freq (to 0.1 Hz), or ""
+proc wave::evenStepWord {freq} {
+	if {![string is double -strict $freq] || $freq <= 0} {return ""}
+	set shown [format %.1f $freq]
+	for {set k 0} {$k < 24} {incr k} {
+		if {[format %.1f [wave::evenStepFrequency $k]] eq $shown} {return [expr {1 << $k}]}
+	}
+	return ""
+}
+
+# The table for the frequency 2^k and an analyser bandwidth in Hz: {file highestCleanHarmonic
+# harmonicsInBand}
+proc wave::preciseTable {k band} {
+	set inBand [expr {int($band/[wave::evenStepFrequency $k])}]
+	foreach t $wave::preciseTables {
+		if {$inBand <= $t} {
+			return [list [file join $wave::preciseDir [format "sine-h%02d.dat" $t]] $t $inBand]
+		}
+	}
+	return [list [file join $wave::preciseDir "sine-rounded.dat"] 127 $inBand]
+}
+
+# Harmonic distortion of a 256-entry table over harmonics 2..K (dB, ideal converter), or ""
+proc wave::tableTHD {file K} {
+	if {[catch {open $file r} ch]} {return ""}
+	set tab [string trim [read $ch]]; close $ch
+	if {[llength $tab] != 256} {return ""}
+	set pi [expr {acos(-1)}]
+	set sum 0.0
+	for {set k 1} {$k <= min($K, 127)} {incr k} {
+		set re 0.0; set im 0.0
+		set n 0
+		foreach v $tab {
+			set re [expr {$re + $v*cos(2*$pi*$k*$n/256.0)}]
+			set im [expr {$im - $v*sin(2*$pi*$k*$n/256.0)}]
+			incr n
+		}
+		if {$k == 1} {set fund [expr {$re*$re + $im*$im}]} else {set sum [expr {$sum + $re*$re + $im*$im}]}
+	}
+	if {$sum <= 0} {return "below -200"}
+	format %.0f [expr {10*log10($sum/$fund)}]
+}
+
+proc wave::preciseSine {} {
+	if {[winfo exists .preciseSine]} {
+		raise .preciseSine
+		return
+	}
+	if {($::deviceType ne "mini") && ($::deviceType ne "sig")} {
+		tk_messageBox -title "Precise Sine" -icon info -type ok	\
+			-message "The precise sine is made for the CGM-101 (256-entry generator table)."
+		return
+	}
+	set w .preciseSine
+	toplevel $w
+	wm title $w "Precise Sine"
+	wm resizable $w 0 0
+
+	message $w.intro -aspect 400 -text "A sine for distortion (THD) measurements.  At these\
+		frequencies every generator table step lasts equally long, so the 8-bit steps only add\
+		exact harmonics, and the table keeps the harmonics inside the analyser's bandwidth as\
+		small as possible.  Other frequencies add spurs between the harmonics.  Amplitude and\
+		offset stay on their sliders."
+
+	labelframe $w.freq -text "Frequency"
+	foreach k {16 15 14 13 12 11 10 9 8 7} {
+		radiobutton $w.freq.k$k	\
+			-text "[format %.1f [wave::evenStepFrequency $k]] Hz"	\
+			-variable wave::preciseK	\
+			-value $k	\
+			-command wave::preciseInfo
+		pack $w.freq.k$k -anchor w -padx 5
+	}
+
+	labelframe $w.band -text "Analyser bandwidth"
+	entry $w.band.value -textvariable wave::preciseBand -width 8 -justify right
+	label $w.band.unit -text "Hz"
+	label $w.band.hint -text "20000: sound card at 44.1/48 kHz\n40000: at 96 kHz\n80000: at 192 kHz" -justify left
+	grid $w.band.value -row 0 -column 0 -padx 5 -pady 3 -sticky w
+	grid $w.band.unit -row 0 -column 1 -sticky w
+	grid $w.band.hint -row 1 -column 0 -columnspan 2 -padx 5 -sticky w
+	bind $w.band.value <KeyRelease> wave::preciseInfo
+
+	label $w.result -textvariable wave::preciseText -justify left -width 44 -anchor w
+
+	frame $w.buttons
+	button $w.buttons.load -text "Load" -width 10 -command wave::loadPreciseSine
+	button $w.buttons.close -text "Close" -width 10 -command [list destroy $w]
+	pack $w.buttons.load $w.buttons.close -side left -padx 5
+
+	grid $w.intro -row 0 -column 0 -columnspan 2 -padx 10 -pady 5 -sticky w
+	grid $w.freq -row 1 -column 0 -rowspan 2 -padx 10 -pady 5 -sticky nsw
+	grid $w.band -row 1 -column 1 -padx 10 -pady 5 -sticky new
+	grid $w.result -row 2 -column 1 -padx 10 -pady 5 -sticky nw
+	grid $w.buttons -row 3 -column 0 -columnspan 2 -pady 8
+
+	wave::preciseInfo
+}
+
+# What the chosen frequency and bandwidth give: the table and its distortion in the band
+proc wave::preciseInfo {} {
+	set band $wave::preciseBand
+	if {![string is double -strict $band] || $band <= 0} {
+		set wave::preciseText "Bandwidth: a number of Hz"
+		return
+	}
+	lassign [wave::preciseTable $wave::preciseK $band] file clean inBand
+	if {$inBand < 3} {
+		#The tables add no even harmonics, so with at most harmonic 2 in the band they add nothing
+		set wave::preciseText "No odd harmonics in the band.\nTable: [file tail $file]"
+		return
+	}
+	set thd [wave::tableTHD $file $inBand]
+	if {$thd eq ""} {
+		set wave::preciseText "Table [file tail $file] is missing or not 256 values"
+		return
+	}
+	set wave::preciseText "Harmonics 2 to $inBand are in the band.\nTable: [file tail $file]\nTable THD in the band: $thd dB\n(ideal converter; the generator's own\nconverter adds to this)"
+}
+
+proc wave::loadPreciseSine {} {
+	if {$usbSerial::serialStatus ne "Connected"} {
+		tk_messageBox -parent .preciseSine -icon warning -title "Not Connected" -type ok	\
+			-message "No device is connected.\nConnect with Hardware > Connect... and try again."
+		return
+	}
+	set band $wave::preciseBand
+	if {![string is double -strict $band] || $band <= 0} {return}
+	set file [lindex [wave::preciseTable $wave::preciseK $band] 0]
+	if {![wave::programWaveform $file]} {return}
+	#The frequency as the display shows it; wave::sendFrequency turns it into the exact word 2^k
+	set f [format %.1f [wave::evenStepFrequency $wave::preciseK]]
+	set wave::waveFrequency $f
+	wave::sendFrequency $f
+	set wave::frequencyDisplay "$f Hz"
 }
 
 proc wave::waveCal {} {

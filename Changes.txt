@@ -169,6 +169,16 @@ Settings and generator
 -Returning to the oscilloscope after a sweep no longer freezes the program for 10 s or more
 -The Oscilloscope button in oscilloscope mode no longer resets the trigger to Auto
 -Waveform buttons are disabled during an upload
+-Precise Sine (CGM-101): a sine for distortion (THD) measurements.  The dialog offers the
+ frequencies whose frequency word is a power of two (868.1 Hz, 1736.1 Hz, ... with calibration 1),
+ where every table entry lasts equally long, so the 8-bit steps add only exact harmonics; it loads
+ a half-wave symmetric table (no even harmonics from the table) whose odd harmonics inside the
+ analyser's bandwidth are as small as 8 bits allow (Example Waveforms/Mini/Precise Sine, built by
+ tools/sine-table.tcl; e.g. -71 dB to harmonic 23 against -59 dB for a rounded sine, ideal
+ converter).  Loaded into working memory like Load Custom, never saved in the device.  Measured
+ with the scope at 868 Hz: odd harmonics 3-23 at -64 dB, against -55 dB for the built-in sine.
+ Any frequency typed or restored that shows as one of these gets the exact word (868.1 Hz was
+ rounded to 4097 instead of 4096)
 -WaveMaker: fixed errors when reopened and when loading a file that is not a picture
 -stub.tcl works when the program is started from another folder
 
