@@ -117,7 +117,7 @@ foreach h $harm tol {0.3 0.5 1.5 4.0} {
 set expect [dist::db [expr {2*sqrt(2.0/1024)*sqrt(0.75**2+1/12.0)/760.0/sqrt($N)}]]
 lassign [lindex [dict get $r h] 2] kk lev noise
 check "noise per harmonic falls with sqrt(N)" [expr {abs($noise-$expect) < 3}] [format "H4 (absent): %.1f dB, noise %.1f dB (expected %.1f)" $lev $noise $expect]
-check "an absent harmonic is not resolved" [expr {$lev < $noise + 6}]
+check "an absent harmonic is not found" [expr {![lindex [dict get $r h] 2 4]}]
 set thdTrue [expr {sqrt(pow(10,-4.0)+pow(10,-6.0)+pow(10,-8.0)+pow(10,-9.5))}]
 check "THD with noise (noise power taken off)" [expr {abs([dist::db [dict get $r thd]] - [dist::db $thdTrue]) < 0.1}] \
 	[format "%.3f dB (true %.3f)" [dist::db [dict get $r thd]] [dist::db $thdTrue]]
@@ -143,19 +143,45 @@ check "residual period has the harmonics' shape" [expr {$rel < 0.03}] [format "r
 set noiseTrue [expr {sqrt(0.75**2+1/12.0)/(760.0/sqrt(2))}]
 check "noise without the harmonics" [expr {abs([dist::db [dict get $r noise]] - [dist::db $noiseTrue]) < 0.3}] \
 	[format "%.2f dB (expected %.2f)" [dist::db [dict get $r noise]] [dist::db $noiseTrue]]
-#The noise power taken off matters only for harmonics near the noise of the average: one harmonic at
-#-85 dB and 20 captures.  Without it, THD would be the sum of all harmonics' averaged powers.
+#THD counts only harmonics that stand out of the noise of the average (dist::margin).  One harmonic
+#at -85 dB, 12 dB above that noise after 40 captures: THD is that harmonic.  Summing every
+#harmonic's averaged power instead adds the other 21 harmonics' noise (about -83 dB in all).
 dist::reset
-for {set i 0} {$i < 20} {incr i} {
+for {set i 0} {$i < 40} {incr i} {
 	dist::add [dist::analyse [synth harm {{3 -85 0.2}} theta [expr {2*$::pi*rand()}] noise 0.75 round 1]]
 }
 set r [dist::results]
-set without 0.0
-foreach h [dict get $r h] {set without [expr {$without + pow(10, [lindex $h 1]/10.0)}]}
-set with [dist::db [dict get $r thd]]
-set without [expr {10*log10($without)}]
-check "THD near the noise: noise power taken off brings it closer" [expr {abs($with+85) < abs($without+85) - 0.5}] \
-	[format "%.2f dB with, %.2f dB without (true -85)" $with $without]
+set all 0.0
+foreach h [dict get $r h] {set all [expr {$all + pow(10, [lindex $h 1]/10.0)}]}
+set thd [dist::db [dict get $r thd]]
+set all [expr {10*log10($all)}]
+check "THD near the noise: only harmonics above it count" \
+	[expr {abs($thd+85) < 1 && [lindex [dict get $r h] 1 4] && [dict get $r found] == 1}] \
+	[format "%.2f dB, %d found (true -85; every harmonic summed: %.2f dB)" $thd [dict get $r found] $all]
+#A pure sine (no harmonics) with H2-H50 at 16 captures: noise alone passes 1 in 1000, so about
+#none of the 147 harmonics in 3 runs is found (before: about 3% marked measured, and THD read
+#-80 dB).  With none found, THD is 0 with an upper limit: each harmonic could lie just below its
+#threshold (8.8 times its noise power), so the limit is wide (about 26 dB above the noise per
+#harmonic for 49 harmonics), as in the FFT panel.
+set dist::K 50
+set foundAll 0; set limitsOk 1; set texts {}
+for {set run 0} {$run < 3} {incr run} {
+	dist::reset
+	for {set i 0} {$i < 16} {incr i} {
+		dist::add [dist::analyse [synth f 400.0 theta [expr {2*$::pi*rand()}] noise 0.75 round 1]]
+	}
+	set r [dist::results]
+	incr foundAll [dict get $r found]
+	if {[dict get $r found] == 0} {
+		if {[dict get $r thd] != 0 || [dict get $r thdLimit] <= 0} {set limitsOk 0}
+		lappend texts [format "THD < %.1f dB" [dist::db [dict get $r thdLimit]]]
+	} else {
+		lappend texts [format "%d found, THD %.1f dB" [dict get $r found] [dist::db [dict get $r thd]]]
+	}
+}
+set dist::K 23
+check "pure sine, H2-H50, 16 captures: noise-only harmonics left out" \
+	[expr {$foundAll <= 2 && $limitsOk}] "$foundAll of 147 found; [join $texts {; }]"
 
 # --- 4b. THD+N in a band: an aliased step image of the generator (22.5 kHz, -45 dBc, not a harmonic)
 #counts without a band and is left out with a 20 kHz band; the noise counts by the band's share

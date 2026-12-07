@@ -567,8 +567,7 @@ proc distgui::show {} {
 	set distgui::freqText [format "%.3f Hz (sd %.3f)" $f $fsd]
 	set vrms [expr {abs([dict get $r amp1])/sqrt(2)}]
 	set distgui::fundText [format "%.4f V rms (%.1f dBV)" $vrms [expr {$vrms > 0 ? 20*log10($vrms) : -999}]]
-	set thd [dict get $r thd]
-	set distgui::thdText "[distgui::pct $thd] % ([distgui::db $thd] dB), H2-H[expr {[llength [dict get $r h]]+1}]"
+	set distgui::thdText "[distgui::thdReadout $r], H2-H[expr {[llength [dict get $r h]]+1}]"
 	set thdn [dict get $r thdn]
 	set bandUsed $distgui::bandUsed
 	set bandText [expr {$bandUsed ne "" ? "to [format %g [expr {$bandUsed*$fs/(2*$pi)}]] Hz" : "to [format %.0f [expr {$fs/2}]] Hz"}]
@@ -583,25 +582,49 @@ proc distgui::show {} {
 		set distgui::gainText [format "Circuit gain: %.4f (%.2f dB), phase %.1f deg, %s" $g	\
 			[expr {$g > 0 ? 20*log10($g) : -999}] [expr {atan2($gi,$gr)*180/$pi}]	\
 			[expr {$distgui::inverting ? "inverting" : "not inverting"}]]
-		set distgui::deviceText "Circuit's own THD: [distgui::pct [dict get $rp thd]] % ([distgui::db [dict get $rp thd]] dB)"
+		set distgui::deviceText "Circuit's own THD: [distgui::thdReadout $rp]"
+		#Rows {k level noise output input found}
 		set rows [lmap out [dict get $r h] dev [dict get $rp h] src [dict get $rp source] {
 			if {$out eq "" || $dev eq ""} continue
-			list [lindex $dev 0] [lindex $dev 1] [lindex $dev 2] [lindex $out 1] [lindex $src 1]
+			lassign $dev k lev noise found
+			list $k $lev $noise [lindex $out 1] [lindex $src 1] $found
 		}]
-		distgui::table $rows 1
+		set pair 1
 	} else {
 		set distgui::gainText ""
 		set distgui::deviceText ""
-		set rows [lmap h [dict get $r h] {list [lindex $h 0] [lindex $h 1] [lindex $h 2] [lindex $h 3]}]
-		distgui::table $rows 0
+		#Rows {k level noise powerAverage found}
+		set rows [dict get $r h]
+		set pair 0
 	}
-	distgui::drawBars $rows
+	distgui::table $rows $pair
+	distgui::drawBars $rows $pair
 	distgui::drawResidual [dict get $r residual] [dict get $r amp1]
 }
 
-# Is a level resolved: 6 dB above the noise of the average (and at least 2 captures)
-proc distgui::resolved {level noise} {
-	expr {$dist::acc(n) >= 2 && $level > $noise + 6}
+# THD from dist::results or dist::resultsPair: from the harmonics found, or, when none stands out
+# of the noise of the average, the most it can be ("<")
+proc distgui::thdReadout {r} {
+	set thd [dict get $r thd]
+	set limit [dict get $r thdLimit]
+	if {[dict get $r found] == 0 && $limit > 0} {
+		return "< [distgui::pct $limit] % (< [distgui::db $limit] dB): no harmonic above the noise"
+	}
+	return "[distgui::pct $thd] % ([distgui::db $thd] dB)"
+}
+
+# THD in dB for the CSV file: "<-95.3" when no harmonic stands out of the noise
+proc distgui::thdDb {r} {
+	if {[dict get $r found] == 0 && [dict get $r thdLimit] > 0} {
+		return "<[distgui::db [dict get $r thdLimit]]"
+	}
+	distgui::db [dict get $r thd]
+}
+
+# Does a harmonic count (row's last field, dist::results' found): it stands out of the noise of
+# the average (dist::margin), which takes at least 2 captures to know
+proc distgui::resolved {found} {
+	expr {$dist::acc(n) >= 2 && $found}
 }
 
 # Is the noise of the average known: not from a single capture (dist::results gives -999 dB then)
@@ -620,24 +643,25 @@ proc distgui::table {rows pair} {
 	if {$pair} {
 		$t insert end "     Circuit   noise   Output   Input\n"
 		foreach row $rows {
-			lassign $row k lev noise out src
-			set mark [expr {[distgui::resolved $lev $noise] ? " " : "<"}]
+			lassign $row k lev noise out src found
+			set mark [expr {[distgui::resolved $found] ? " " : "<"}]
 			$t insert end [format "H%-2d %s%6.1f  %6s   %6.1f  %6.1f\n" $k $mark $lev [distgui::noiseCell $noise] $out $src]
 		}
 	} else {
 		$t insert end "     Level    noise  power avg\n"
 		foreach row $rows {
-			lassign $row k lev noise pw
-			set mark [expr {[distgui::resolved $lev $noise] ? " " : "<"}]
+			lassign $row k lev noise pw found
+			set mark [expr {[distgui::resolved $found] ? " " : "<"}]
 			$t insert end [format "H%-2d %s%6.1f   %6s   %6.1f\n" $k $mark $lev [distgui::noiseCell $noise] $pw]
 		}
 	}
-	$t insert end "\n< : not above the noise of the average"
+	$t insert end "\n< : not above the noise of the average\n    (noise alone passes 1 in 1000);\n    left out of THD"
 	$t configure -state disabled
 }
 
-# Bar chart of the harmonics (rows: {k level noise ...}); with a reference the circuit's own level
-proc distgui::drawBars {rows} {
+# Bar chart of the harmonics (rows: {k level noise ... found}, see distgui::show); with a reference
+# (pair 1) the circuit's own level, with the output's as an outline behind
+proc distgui::drawBars {rows {pair 0}} {
 	set c .dist.harm.bars
 	if {![winfo exists $c]} return
 	$c delete all
@@ -673,11 +697,10 @@ proc distgui::drawBars {rows} {
 	set n [llength $rows]
 	set slot [expr {double($x1-$x0)/$n}]
 	set bw [expr {max(2.0, $slot*0.6)}]
-	#Rows with a reference have 5 fields (distgui::show)
-	set pair [expr {[llength [lindex $rows 0]] == 5}]
 	set i 0
 	foreach row $rows {
 		lassign $row k lev noise out
+		set found [lindex $row end]
 		set xc [expr {$x0 + ($i+0.5)*$slot}]
 		set yl [{*}$ypos $lev $top $bottom $y0 $y1]
 		set yn [{*}$ypos $noise $top $bottom $y0 $y1]
@@ -686,10 +709,10 @@ proc distgui::drawBars {rows} {
 			set yo [{*}$ypos $out $top $bottom $y0 $y1]
 			$c create rectangle [expr {$xc-$bw/2-2}] $yo [expr {$xc+$bw/2+2}] $y1 -outline #909090
 		}
-		if {[distgui::resolved $lev $noise]} {
+		if {[distgui::resolved $found]} {
 			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #2f6fb0 -outline #2f6fb0
 		} else {
-			#not 6 dB above the noise of the average: pale, the level is an upper bound
+			#not above the noise of the average (dist::margin): pale, the level is an upper bound
 			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #cfdff0 -outline #9ab8d8
 		}
 		#noise of the average (not known from one capture)
@@ -776,28 +799,29 @@ proc distgui::export {} {
 		lappend lines "Sample rate (S/s),[format %.3f $fs]"
 		lappend lines "Frequency (Hz),[format %.4f [expr {[dict get $r w]*$fs/(2*acos(-1))}]]"
 		lappend lines "Fundamental (V rms),[format %.6g [expr {abs([dict get $r amp1])/sqrt(2)}]]"
-		lappend lines "THD (dB),[distgui::db [dict get $r thd]]"
+		lappend lines "THD (dB),[distgui::thdDb $r]"
 		lappend lines "THD+N (dB),[distgui::db [dict get $r thdn]],$distgui::thdnText"
 		lappend lines "Noise without harmonics (dB),[distgui::db [dict get $r noise]]"
 		if {$pair} {
 			set rp [dist::resultsPair]
 			lassign [dict get $rp gain] gr gi
 			lappend lines "Circuit gain,[format %.6g [expr {hypot($gr,$gi)}]],phase (deg),[format %.2f [expr {atan2($gi,$gr)*180/acos(-1)}]]"
-			lappend lines "Circuit THD (dB),[distgui::db [dict get $rp thd]]"
+			lappend lines "Circuit THD (dB),[distgui::thdDb $rp]"
 			lappend lines ""
-			lappend lines "Harmonic,Circuit (dB),Noise (dB),Output (dB),Input (dB)"
+			lappend lines "Harmonic,Circuit (dB),Noise (dB),Output (dB),Input (dB),Above noise"
 			foreach out [dict get $r h] dev [dict get $rp h] src [dict get $rp source] {
 				if {$out eq "" || $dev eq ""} continue
-				lappend lines [format "%d,%.2f,%s,%.2f,%.2f" [lindex $dev 0] [lindex $dev 1]	\
-					[distgui::noiseCell [lindex $dev 2]] [lindex $out 1] [lindex $src 1]]
+				lassign $dev k lev noise found
+				lappend lines [format "%d,%.2f,%s,%.2f,%.2f,%d" $k $lev [distgui::noiseCell $noise]	\
+					[lindex $out 1] [lindex $src 1] [distgui::resolved $found]]
 			}
 		} else {
 			lappend lines ""
-			lappend lines "Harmonic,Level (dB),Noise (dB),Power average (dB),Phase (deg)"
+			lappend lines "Harmonic,Level (dB),Noise (dB),Power average (dB),Phase (deg),Above noise"
 			foreach h [dict get $r h] ph [dict get $r phase] {
-				lassign $h k lev noise pw
-				lappend lines [format "%d,%.2f,%s,%.2f,%.1f" $k $lev [distgui::noiseCell $noise] $pw	\
-					[expr {$ph*180/acos(-1)}]]
+				lassign $h k lev noise pw found
+				lappend lines [format "%d,%.2f,%s,%.2f,%.1f,%d" $k $lev [distgui::noiseCell $noise] $pw	\
+					[expr {$ph*180/acos(-1)}] [distgui::resolved $found]]
 			}
 		}
 		lappend lines ""

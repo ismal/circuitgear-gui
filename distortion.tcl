@@ -25,8 +25,9 @@
 #    bins), for viewing the distortion's shape.
 #
 #Accumulated over captures (dist::add, dist::results): the complex mean of each aligned harmonic
-#and its standard error, the mean power, THD with the expected noise power taken off each harmonic,
-#the mean THD+N, and the mean residual period.
+#and its standard error, the mean power, THD from the harmonics that stand out of that error
+#(dist::margin), each with its expected noise power taken off, the mean THD+N, and the mean
+#residual period.
 #
 #Two channels (dist::analysePair, dist::addPair): A at a device's input, B at its output.  Both are
 #measured at A's frequency and aligned to A's fundamental.  The device's own harmonic k is then
@@ -348,12 +349,17 @@ proc dist::add {m} {
 #   w, wSd       mean frequency (radians per sample) and its standard deviation
 #   amp1         fundamental amplitude (A/D codes, peak)
 #   dc           mean level
-#   h            per harmonic k = 2..K: {k levelDb noiseDb powerDb} with
+#   h            per harmonic k = 2..K: {k levelDb noiseDb powerDb found} with
 #                  levelDb  the averaged (coherent) level relative to the fundamental
-#                  noiseDb  its standard error: below about levelDb + 6 the harmonic is not resolved
+#                  noiseDb  its standard error (the noise of the average)
 #                  powerDb  the mean power (not averaged in phase: noise included) relative
+#                  found    1 when the harmonic stands out of that noise (dist::margin); with one
+#                           capture the noise is unknown and every harmonic counts
 #   phase        per harmonic k = 2..K: its phase relative to the fundamental's (radians)
-#   thd          THD (ratio) from the averaged harmonics, each with its expected noise power taken off
+#   thd          THD (ratio) from the harmonics found, each with its expected noise power taken off
+#   thdLimit     when none is found: the THD (ratio) the harmonics could have without standing out,
+#                so THD < thdLimit; 0 otherwise
+#   found        how many harmonics were found
 #   thdn         mean THD+N (ratio): everything but dc and the fundamental
 #   noise        mean of the same without harmonics 2..K (ratio)
 #   residual     mean THD+N residual per bin of the fundamental's phase (A/D codes): the shape of
@@ -365,8 +371,9 @@ proc dist::results {} {
 	set w [expr {$acc(sumW)/$n}]
 	set wSd [expr {$n > 1 ? sqrt(max(0.0, ($acc(sumW2) - $n*$w*$w)/($n-1))) : 0.0}]
 	set m1 [expr {hypot($acc(sr,1)/$n, $acc(si,1)/$n)}]
+	set margin [margin $n]
 	set h {}; set phase {}
-	set sum2 0.0
+	set sum2 0.0; set limit2 0.0; set found 0
 	for {set k 2} {$k <= $acc(K)} {incr k} {
 		set mr [expr {$acc(sr,$k)/$n}]; set mi [expr {$acc(si,$k)/$n}]
 		set mag2 [expr {$mr*$mr + $mi*$mi}]
@@ -374,14 +381,33 @@ proc dist::results {} {
 		#variance of the mean of the complex values (sum of both parts' variances); unknown from
 		#one capture, so then none is taken off
 		set var [expr {$n > 1 ? max(0.0, ($pw - $mag2)*$n/($n-1))/$n : 0.0}]
-		lappend h [list $k [db [expr {sqrt($mag2)/$m1}]] [db [expr {sqrt($var)/$m1}]] [db [expr {sqrt($pw)/$m1}]]]
+		set isFound [expr {$n < 2 || $mag2 > $margin*$var}]
+		lappend h [list $k [db [expr {sqrt($mag2)/$m1}]] [db [expr {sqrt($var)/$m1}]] [db [expr {sqrt($pw)/$m1}]] $isFound]
 		lappend phase [expr {atan2($mi,$mr)}]
-		set sum2 [expr {$sum2 + max(0.0, $mag2 - $var)}]
+		if {$isFound} {
+			set sum2 [expr {$sum2 + max(0.0, $mag2 - $var)}]
+			incr found
+		} else {
+			set limit2 [expr {$limit2 + $margin*$var}]
+		}
 	}
 	set residual [lmap s $acc(fold) c $acc(foldCnt) {expr {$c ? $s/$c : 0.0}}]
 	dict create n $n clipped $acc(clipped) w $w wSd $wSd amp1 $m1 dc [expr {$acc(sumDc)/$n}] \
-		h $h phase $phase thd [expr {sqrt($sum2)/$m1}] thdn [expr {$acc(sumThdn)/$n}] \
-		noise [expr {$acc(sumNoise)/$n}] residual $residual
+		h $h phase $phase thd [expr {sqrt($sum2)/$m1}] \
+		thdLimit [expr {$found ? 0.0 : sqrt($limit2)/$m1}] found $found \
+		thdn [expr {$acc(sumThdn)/$n}] noise [expr {$acc(sumNoise)/$n}] residual $residual
+}
+
+# How far (in power) the averaged level of a harmonic must be above the noise of the average for
+# the harmonic to count, after n captures: noise alone passes once in 1000 times.  The noise is
+# itself estimated from the same n captures, so few captures need a larger margin: 8.8 (9.4 dB)
+# for 16, 7.3 (8.6 dB) for 64, towards ln(1000) = 6.9 (8.4 dB).  The same test as the FFT
+# panel's High-Resolution THD (fft::hrLevels).  A fixed 6 dB let about 3% of noise-only harmonics
+# through at 16 captures, and counting every harmonic's power less its noise made a pure sine read
+# THD -80 dB with H2-H50 (all noise).
+proc dist::margin {n} {
+	if {$n < 2} {return 0.0}
+	expr {($n-1)*(pow(1000.0, 1.0/($n-1)) - 1)}
 }
 
 proc dist::db {ratio} {
@@ -460,26 +486,34 @@ proc dist::addPair {pair {gains ""}} {
 }
 
 # The device's own harmonics relative to B's fundamental: a dict with n, gain {re im} (B_1/A_1),
-# h {k levelDb noiseDb} for k = 2..K, thd (noise power taken off), and source: A's harmonics
-# {k levelDb} relative to A's fundamental
+# h {k levelDb noiseDb found} for k = 2..K, thd, thdLimit and found as in dist::results, and
+# source: A's harmonics {k levelDb} relative to A's fundamental
 proc dist::resultsPair {} {
 	variable accPair
 	set n $accPair(n)
 	if {$n == 0} {error "no captures"}
 	set b1 [expr {hypot($accPair(br,1)/$n, $accPair(bi,1)/$n)}]
 	set a1 [expr {hypot($accPair(ar,1)/$n, $accPair(ai,1)/$n)}]
-	set h {}; set src {}; set sum2 0.0
+	set margin [margin $n]
+	set h {}; set src {}; set sum2 0.0; set limit2 0.0; set found 0
 	for {set k 2} {$k <= $accPair(K)} {incr k} {
 		set mr [expr {$accPair(dr,$k)/$n}]; set mi [expr {$accPair(di,$k)/$n}]
 		set mag2 [expr {$mr*$mr + $mi*$mi}]
 		set pw [expr {$accPair(d2,$k)/$n}]
 		set var [expr {$n > 1 ? max(0.0, ($pw - $mag2)*$n/($n-1))/$n : 0.0}]
-		lappend h [list $k [db [expr {sqrt($mag2)/$b1}]] [db [expr {sqrt($var)/$b1}]]]
-		set sum2 [expr {$sum2 + max(0.0, $mag2 - $var)}]
+		set isFound [expr {$n < 2 || $mag2 > $margin*$var}]
+		lappend h [list $k [db [expr {sqrt($mag2)/$b1}]] [db [expr {sqrt($var)/$b1}]] $isFound]
+		if {$isFound} {
+			set sum2 [expr {$sum2 + max(0.0, $mag2 - $var)}]
+			incr found
+		} else {
+			set limit2 [expr {$limit2 + $margin*$var}]
+		}
 		lappend src [list $k [db [expr {hypot($accPair(ar,$k)/$n, $accPair(ai,$k)/$n)/$a1}]]]
 	}
 	dict create n $n gain [list [expr {$accPair(gr)/$n}] [expr {$accPair(gi)/$n}]] \
-		h $h thd [expr {sqrt($sum2)/$b1}] source $src
+		h $h thd [expr {sqrt($sum2)/$b1}] thdLimit [expr {$found ? 0.0 : sqrt($limit2)/$b1}] \
+		found $found source $src
 }
 
 dist::reset

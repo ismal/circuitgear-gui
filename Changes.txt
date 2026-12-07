@@ -290,6 +290,13 @@ Settings and generator
  signals in range, and returning sent the slider's value, so the generator stayed at up to 100%
  (on the device: 10% before, 26% after a sweep).  Save Settings in the analyzer saves the user's
  amplitude too, like the scope's ranges and timebase
+-Distortion Analyzer: THD counts only the harmonics that stand out of the noise of the average,
+ with the FFT panel's test (noise alone passes 1 in 1000; the margin grows for few captures: 9.4 dB
+ at 16, 8.6 dB at 64) instead of a fixed 6 dB, which let about 3% of noise-only harmonics through
+ at 16 captures.  Counting every harmonic's power less its noise biased THD up: a pure sine read
+ -80 dB with H2-H50 at 16 captures.  With none above the noise THD shows as an upper limit
+ ("< ... dB"), like the FFT panel.  The bars, the table's "<" and the CSV ("Above noise" column)
+ use the same test
 -Graticule image: colour names with a space (e.g. "slate gray" from an older color.cfg) are drawn
  again; the image put took them apart and drew nothing
 -README: screenshots of the oscilloscope, network analyzer and Distortion Analyzer
