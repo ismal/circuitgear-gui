@@ -47,7 +47,13 @@ Oscilloscope
 -Resizing the display redraws the traces (a Single-Shot capture or stopped strip chart used to vanish)
 -Cursors turned off in strip chart mode are also removed from the scope display
 -A hidden channel's ground marker no longer shifts its offset after a resize
--Digital Average averages on a fixed time grid, so it no longer restarts at fast timebases
+-Digital Average averages on a fixed time grid, so it no longer restarts at fast timebases.  Each
+ capture is moved onto the grid with the sin(x)/x kernel (straight lines made the averaged trace
+ 12.5% too small at a fifth of the sample rate and 27% at 0.3); tested at 1 MS/s, 100-300 kHz: the
+ averaged trace is within 1% of a single one.  Averaging 16 costs some refresh rate: 56 -> 44
+ captures/s at 20 us/div, 49 -> 33 at 50 us/div
+-With External trigger the traces are not moved to a crossing of the trigger level (that is the
+ trigger source channel, not the external trigger input)
 -Triggered traces are aligned on the exact level crossing, to a fraction of a sample, so they no longer jitter sideways
 -Captures the hardware triggered on the wrong slope are aligned on the next right-slope edge instead of jumping half a period
 -Default trigger hysteresis 25/25 instead of 15/15: with 15 or less the CGM-101 fired on the wrong slope in most captures
@@ -94,7 +100,14 @@ Network analyzer
 -A sweep's first point comes after 0.2 s instead of 1.2 s.  When the scope's count of unanswered
  capture requests was above 0 (nearly always: the device drops a capture that a new request
  replaces), the analyzer waited one capture time + 1 s for them; it now waits only if the port
- was active within the last capture time + 0.3 s
+ was active within the last capture time + 0.3 s.  Entering the analyzer cancels the scope's next
+ capture request: sent after the analyzer's manual trigger, it waited with auto trigger off until
+ START, then arrived as the first point and moved every point one frequency step.  STOP also ends
+ this wait
+-Load Settings in the network analyzer goes back to the oscilloscope, loads there and opens the
+ analyzer again: the ranges and timebase loaded in the analyzer were replaced by the scope's old ones
+ on returning, while the loaded probe factors stayed, and the trigger fired at a different level than
+ the cursor showed.  Save Settings in the analyzer saves the scope's ranges and timebase, not the sweep's
 -Points with fewer than 2 periods in the capture (1 Hz and below) are measured with a sine fit instead
  of being marked red; only below 0.8 period they are still flagged
 -Opening the network analyzer without a connected device shows a message instead of a Tcl error

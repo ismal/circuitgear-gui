@@ -320,10 +320,11 @@ proc net::toggleOpMode {} {
 
 	if {($::opMode == "Netalyzer") || ($::opMode == "Impedance")} {
 		#A sweep sets AC coupling, its own ranges and sample rates and a 0 V trigger level; remember
-		#the scope's settings to put them back when returning to the oscilloscope
+		#the scope's settings to put them back when returning to the oscilloscope (the trigger
+		#level comes back from the trigger cursor)
 		if {$previousMode eq "CircuitGear"} {
 			set ::net::scopeSettingsBefore [list $vertical::couplingA $vertical::couplingB \
-				$vertical::verticalIndexA $vertical::verticalIndexB $timebase::timebaseIndex $trigger::triggerVoltage]
+				$vertical::verticalIndexA $vertical::verticalIndexB $timebase::timebaseIndex]
 		}
 		#Go away, scope
 		grid forget .scope
@@ -333,7 +334,10 @@ proc net::toggleOpMode {} {
 		destroy .net
 		destroy .menubar.netView
 		
-		#Stop any on-going scope captures
+		#Stop any on-going scope captures.  First the scope's scheduled requests: the next capture is
+		#requested with "after 0", and a request sent after the manual trigger below would wait with
+		#auto trigger off until the sweep's START turns it on, then arrive as the sweep's first point
+		scope::cancelCaptureRequests
 		set trigger::triggerMode "Single-Shot"
 		trigger::selectTriggerMode
 		trigger::manualTrigger
@@ -439,12 +443,10 @@ proc net::toggleOpMode {} {
 		if {$previousMode in {Netalyzer Impedance}} {
 			wave::resendGenerator
 		}
-		#The scope's coupling, ranges, timebase and trigger level from before the network analyzer
-		#(a sweep left both channels AC coupled on its own ranges, at the sample rate of its last
-		#point, triggering at 0 V)
-		set restoreTrigger ""
+		#The scope's coupling, ranges and timebase from before the network analyzer (a sweep left
+		#both channels AC coupled on its own ranges, at the sample rate of its last point)
 		if {($previousMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
-			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex restoreTrigger
+			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex
 			unset ::net::scopeSettingsBefore
 			set vertical::verticalIndexA $indexA
 			vertical::adjustVertical .scope.verticalA A same
@@ -469,9 +471,13 @@ proc net::toggleOpMode {} {
 		vertical::updateVertical
 		timebase::adjustTimebase update
 
-		#After the timebase: the trigger level depends on the offsets of the sample rate
-		if {$restoreTrigger ne ""} {
-			set trigger::triggerVoltage $restoreTrigger
+		#The trigger level (a sweep sets it to 0 V), after the timebase: it depends on the offsets of
+		#the sample rate.  Taken from the trigger cursor, which the sweep doesn't change and a probe
+		#change (Load Settings) scales along with it; the hardware level used to be restored from a
+		#copy made on entering the analyzer, so after a probe change in between, the device
+		#triggered at a different level than the cursor showed.
+		if {$previousMode in {Netalyzer Impedance}} {
+			set trigger::triggerVoltage $cursor::triggerVoltage
 			cursor::reDrawTriggerCursor
 			trigger::updateTriggerLevel
 		}
@@ -1606,6 +1612,8 @@ proc net::stopSweep {} {
 		#Wake the waiting START (net::startSweep): writing the variable it waits on ends its vwait
 		set net::capturePending $net::capturePending
 	}
+	#Also a sweep start waiting for older captures (net::analyze)
+	set scope::pendingCaptures $scope::pendingCaptures
 }
 
 proc net::analyze {} {
@@ -1756,14 +1764,18 @@ proc net::analyze {} {
 	#from here, which delayed most sweeps by a second: entering the analyzer already ends any capture
 	#with a manual trigger, so the port is usually quiet by the time START is pressed.)
 	#Otherwise the first point waits for its full timeout before it is measured again.
+	#This relies on no request being left waiting for a trigger: entering the analyzer cancels the
+	#scope's scheduled requests before its manual trigger, which ends the ones already sent.
+	#The wait is at most one quiet period, also if the PC clock is set back meanwhile, and STOP
+	#ends it (net::stopSweep writes the variable).
 	if {$scope::pendingCaptures > 0} {
 		set quiet [expr {round(1000.0*$scope::sampleDepth*[timebase::getSamplingPeriod]) + 300}]
 		set since [expr {[clock milliseconds] - max($scope::lastRequest, $scope::lastCapture)}]
-		if {$since >= $quiet} {
+		if {($since >= $quiet) || ($since < 0)} {
 			set scope::pendingCaptures 0
 		} else {
 			set drainTimer [after [expr {$quiet - $since}] {set scope::pendingCaptures 0}]
-			while {$scope::pendingCaptures > 0} {vwait scope::pendingCaptures}
+			while {($scope::pendingCaptures > 0) && [net::sweepIsCurrent $gen]} {vwait scope::pendingCaptures}
 			after cancel $drainTimer
 		}
 	}

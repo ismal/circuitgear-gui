@@ -443,14 +443,21 @@ proc saveSettings {} {
 		return
 	}
 	
-	#Save the vertical settings
-	puts $fileId $vertical::verticalIndexA
-	puts $fileId $vertical::verticalIndexB
+	#Save the vertical and timebase settings.  In the network analyzer the scope's own (kept for
+	#the return to the oscilloscope), not the ranges and sample rate of the sweep.
+	set indexA $vertical::verticalIndexA
+	set indexB $vertical::verticalIndexB
+	set timebaseIndex $timebase::timebaseIndex
+	if {($::opMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
+		lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex
+	}
+	puts $fileId $indexA
+	puts $fileId $indexB
 	puts $fileId $vertical::scopeProbeA
 	puts $fileId $vertical::scopeProbeB
-	
+
 	#Save the timebase settings
-	puts $fileId $timebase::timebaseIndex
+	puts $fileId $timebaseIndex
 	
 	#Save trigger settings
 	puts $fileId $trigger::triggerMode
@@ -570,6 +577,24 @@ proc loadSettings {} {
 			-icon warning
 		return
 	}
+	#In the network analyzer: go back to the oscilloscope, load there, and open the analyzer again.
+	#The analyzer puts the scope's settings from before it back when it is left, which undid the
+	#ranges and timebase loaded in the analyzer (while the loaded probe factors stayed).
+	set returnTo ""
+	if {$::opMode in {Netalyzer Impedance}} {
+		if {$net::analyzeEnable} {
+			tk_messageBox	\
+				-message "Stop the sweep before loading settings.\nNo settings were changed."	\
+				-title "Load Settings"	\
+				-type ok	\
+				-icon warning
+			return
+		}
+		set returnTo $::opMode
+		set ::opMode CircuitGear
+		net::toggleOpMode
+	}
+
 	#The sweep settings now come from this file, not from bode.cfg when the network analyzer is first
 	#opened.  bode.cfg is read first, for a maximum amplitude of 0 (see below).
 	net::loadSweepSettingsOnce
@@ -704,7 +729,10 @@ proc loadSettings {} {
 	set net::endValuePow [expr {log10($net::endFrequency)}]
 	net::checkFrequencyRange
 
-
+	if {$returnTo ne ""} {
+		set ::opMode $returnTo
+		net::toggleOpMode
+	}
 }
 
 # settingsProblem

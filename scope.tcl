@@ -378,6 +378,18 @@ proc scope::requestLostCapture {} {
 	}
 }
 
+# scope::cancelCaptureRequests
+#
+# Cancels every scheduled capture request of the scope: the next capture (acquireId), a lost-reply
+# request (recoverId) and the second step of a stuck-trigger recovery (unstickId).  Requests already
+# sent are not affected.
+proc scope::cancelCaptureRequests {} {
+	after cancel $scope::acquireId
+	after cancel $scope::recoverId
+	after cancel $scope::unstickId
+	set scope::unstickPhase 0
+}
+
 # scope::acquireWaveform
 #
 # Requests a new capture from the hardware.

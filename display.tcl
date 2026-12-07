@@ -79,6 +79,8 @@ set displayPath .
 
 #Sample drawn under the trigger cursor in the latest capture (see display::sampleMapping)
 set lastTriggerSample 0
+#The latest frame's samples, for Digital Average (set by plotData)
+set frameSamples {1}
 
 #Grid Parameters
 set axisColor black
@@ -572,8 +574,11 @@ proc display::plotData {} {
 	#samples, which made the trace jump sideways by up to a sample from one capture to the next.
 	set triggerSample [expr {$scope::sampleDepth/2}]
 	#At every sample rate: the slow rates (10 ms/div) fire on the wrong slope with H below 20 as well
-	#(the original code aligned only below 100 us per sample, for the jitter)
-	if {(($::deviceType=="mini")||($::deviceType=="sig")) && ($scope::triggerState == 2)} {
+	#(the original code aligned only below 100 us per sample, for the jitter).  Not with an external
+	#trigger: the event is then on the trigger input, and the trigger source channel's crossing of the
+	#level cursor has nothing to do with it (the trace would jump to wherever that channel crosses).
+	if {(($::deviceType=="mini")||($::deviceType=="sig")) && ($scope::triggerState == 2)
+			&& ($trigger::triggerMode ne "External")} {
 		set crossing [display::triggerCrossing $dataA $dataB $triggerSample]
 		if {$crossing ne ""} {set triggerSample $crossing}
 	}
@@ -715,6 +720,12 @@ proc display::plotData {} {
 	}
 
 	}
+
+	#For Digital Average (average::averageChannel): whether the frame's points are the samples
+	#themselves, and the samples with their screen positions (sample i at x0 + i*dxSample)
+	set display::frameSamples [list $interpolated \
+		[expr {($display::xAxisEnd-$display::xAxisStart)*$cursor::timeRatio+$display::xAxisStart-$triggerSample*$dxSample}] \
+		$dxSample $screenA $screenB $boxA $boxB]
 
 	#Display Persistence Service
 	persist::updatePersist $plotDataA $plotDataB

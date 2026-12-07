@@ -43,8 +43,9 @@ namespace eval average {
 # makes it) is placed on a fixed grid of x positions with the sample spacing, and every grid point
 # is averaged over the last levelsOfAverage frames that reach it (running sums with a count per
 # point).  The grid is anchored on the trigger point; the trigger alignment moves the samples by a
-# fraction of a sample from frame to frame, so each frame is resampled onto the grid by
-# straight-line interpolation.  (The average used to add up points by their index: when the jitter correction made
+# fraction of a sample from frame to frame, so each frame is resampled onto the grid: with the
+# sin(x)/x kernel when its points are the samples, by straight lines when they are Sin(x)/x
+# interpolated points (2 pixels apart).  (The average used to add up points by their index: when the jitter correction made
 # a frame one point longer or shorter the whole history was thrown away, and points at the same
 # index were not at the same x anyway.)
 proc average::updateAverage {plotDataA plotDataB} {
@@ -123,12 +124,53 @@ proc average::averageChannel {ch plot enabled} {
 	set xFirst [lindex $plot 0]
 	set xLast [lindex $plot end-1]
 	set eps [expr {$dx*1e-3}]
+	#When the frame's points are the samples themselves (Sin(x)/x off, or samples 2 pixels apart or
+	#less), they are resampled with the sin(x)/x kernel of interpolation.tcl, from all samples of the
+	#capture.  Straight lines between them low-passed the average: each frame sits a random fraction
+	#of a sample off the grid, and averaging straight-line resampling over that fraction is a
+	#triangle filter.  At 1 MS/s the averaged trace was 3% too small at 100 kHz, 12.5% at 200 kHz and
+	#27% at 300 kHz.  The fraction is the same for every grid point of a frame: one row of weights.
+	set raw 0
+	lassign $display::frameSamples interp sx0 sdx screenA screenB boxA boxB
+	if {($interp eq "0") && (abs($sdx-$dx) < $eps)} {
+		set raw 1
+		if {$ch eq "A"} {
+			set values $screenA
+			set box $boxA
+		} else {
+			set values $screenB
+			set box $boxB
+		}
+		set H [expr {$display::yAxisEnd-$display::yAxisStart}]
+		set mid [expr {$H/2.0+$display::yAxisStart}]
+		#Grid point k is at sample position t0 + k: sample n0 + k plus the fraction f
+		set t0 [expr {($x0-$sx0)/$sdx}]
+		set f [expr {$t0-floor($t0)}]
+		set n0 [expr {int(round($t0-$f))}]
+		set weights [interpolation::weights $f]
+		set taps $interpolation::taps
+		set len [llength $values]
+	}
 	set j 0
 	set row {}
 	for {set k 0} {$k <= $last} {incr k} {
 		set x [expr {$x0 + $k*$dx}]
 		if {($x < $xFirst-$eps) || ($x > $xLast+$eps)} {
 			lappend row ""
+			continue
+		}
+		if {$raw} {
+			set i [expr {$n0+$k}]
+			set lo [expr {$i-$taps+1}]
+			set hi [expr {$i+$taps}]
+			if {($lo >= 0) && ($hi < $len)} {
+				set v 0.0
+				foreach w $weights s [lrange $values $lo $hi] {set v [expr {$v+$w*$s}]}
+			} else {
+				#Near the ends of the capture (valueAt repeats the end samples)
+				set v [interpolation::valueAt $values [expr {$i+$f}] $weights]
+			}
+			lappend row [expr {$mid-$H*$v/$box}]
 			continue
 		}
 		while {($j < $n-2) && ([lindex $plot [expr {2*$j+2}]] < $x-$eps)} {incr j}
