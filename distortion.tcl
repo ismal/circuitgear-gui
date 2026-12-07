@@ -13,8 +13,8 @@
 #averaged after rotating them to the fundamental's phase.
 #
 #Per capture (dist::analyse):
-# 1. Frequency: counted from the level crossings (with hysteresis), then refined to the maximum of
-#    the windowed fundamental (golden section search, within 0.3 bin).
+# 1. Frequency: the largest peak of the windowed spectrum (FFT), then refined to the maximum of the
+#    windowed fundamental (golden section search, within 0.6 bin).
 # 2. Harmonics k = 1..K: complex amplitude c_k at exactly k times the frequency, from the record
 #    times a 4-term Blackman-Harris window (sidelobes -92 dB), computed with the Goertzel
 #    recurrence.  The record is then x(n) ~ dc + sum Re(c_k exp(i k w n)).
@@ -33,8 +33,12 @@
 #measured at A's frequency and aligned to A's fundamental.  The device's own harmonic k is then
 #B_k - G_k A_k: the part of B that the source's harmonic A_k doesn't explain.  G_k is the device's
 #gain at k times the frequency, by default from the fundamental (G_1 = B_1/A_1) as a flat gain with
-#a pure delay: G_k = |G_1| exp(i k arg G_1); with -invert, an inverting device: G_k = -|G_1|
-#exp(i k arg(-G_1)).  A list of measured gains (e.g. from the network analyser) can be given instead.
+#a pure delay: G_k = |G_1| exp(i k arg G_1); for an inverting device G_k = -|G_1| exp(i k
+#arg(-G_1)); auto keeps both and uses the one that fits the even harmonics (dist::addPair).  A list
+#of measured gains (e.g. from the network analyser) can be given instead.
+#
+#The FFT panel's high-resolution THD (FFT.tcl) uses this engine too, with its own accumulators, so
+#both measure the frequency, the harmonics, their significance and the circuit's polarity alike.
 
 namespace eval dist {
 	variable pi [expr {acos(-1)}]
@@ -115,38 +119,51 @@ proc dist::amplitude {xw w} {
 	list [expr {2*$re/$winSum}] [expr {2*$im/$winSum}]
 }
 
-# The frequency (radians per sample) from the level crossings: rising crossings of the mean, counted
-# only after the record went below mean - 10% of the amplitude.  "" with fewer than 3 crossings
-# (about 2 periods; dist::analyse wants at least 4 periods anyway).
-proc dist::crossingW {x} {
+# The frequency (radians per sample) of the largest peak of the spectrum of xd (the record with its
+# mean taken off), to the nearest FFT bin, and the half width (radians) within which the true peak
+# lies: {w halfWidth}.  Searched from bin 2 to 2 bins below half the sample rate; a peak below 4
+# bins is rejected by dist::analyse (fewer than 4 periods).  The FFT takes the first 2^k samples (all
+# of them for the scope's 1024), with their own window.  Counting level crossings, as before, needed
+# a hysteresis band clear of the noise: on a small, noisy signal the noise crossed the band near
+# every zero crossing, the count came out several times too high, and the capture was measured at a
+# wrong frequency or refused.  The spectrum's peak is found as long as the fundamental stands out of
+# the noise in the whole record (30 dB more processing gain than one sample).
+proc dist::peakW {xd} {
+	package require math::fourier
 	variable pi
-	set N [llength $x]
-	set mean [expr {[tcl::mathop::+ {*}$x]/double($N)}]
-	set lo [tcl::mathfunc::min {*}$x]; set hi [tcl::mathfunc::max {*}$x]
-	set hyst [expr {0.1*($hi-$lo)/2.0}]
-	set armed 0; set first ""; set last ""; set count 0
-	set prev [expr {[lindex $x 0]-$mean}]
-	for {set n 1} {$n < $N} {incr n} {
-		set v [expr {[lindex $x $n]-$mean}]
-		if {$v < -$hyst} {set armed 1}
-		if {$armed && $prev < 0 && $v >= 0} {
-			set t [expr {$n-1 + $prev/($prev-$v)}]
-			if {$first eq ""} {set first $t} else {set last $t; incr count}
-			set armed 0
-		}
-		set prev $v
+	set N [llength $xd]
+	set M 1
+	while {2*$M <= $N} {set M [expr {2*$M}]}
+	set xs [lrange $xd 0 [expr {$M-1}]]
+	set mean [expr {[tcl::mathop::+ {*}$xs]/double($M)}]
+	set wm {}
+	for {set n 0} {$n < $M} {incr n} {
+		set t [expr {2*$pi*$n/$M}]
+		lappend wm [expr {([lindex $xs $n]-$mean)*(0.35875 - 0.48829*cos($t) + 0.14128*cos(2*$t) - 0.01168*cos(3*$t))}]
 	}
-	if {$count < 2} {return ""}
-	expr {2*$pi*$count/($last-$first)}
+	set best -1.0; set peak 0
+	set k 0
+	foreach bin [lrange [::math::fourier::dft $wm] 0 [expr {$M/2-2}]] {
+		if {$k >= 2} {
+			lassign $bin re im
+			set p [expr {$re*$re + $im*$im}]
+			if {$p > $best} {set best $p; set peak $k}
+		}
+		incr k
+	}
+	if {$peak == 0} {return ""}
+	list [expr {2*$pi*$peak/$M}] [expr {0.6*2*$pi/$M}]
 }
 
-# The frequency (radians per sample) where the windowed fundamental is largest, within 0.3 bin of
-# w0 (golden section search)
-proc dist::refineW {xw w0} {
+# The frequency (radians per sample) where the windowed fundamental is largest, within half (radians;
+# default 0.3 bin) of w0 (golden section search: the window's main lobe is 4 bins wide either side,
+# so there is one maximum within a bin of the peak)
+proc dist::refineW {xw w0 {half ""}} {
 	variable pi
 	set N [llength $xw]
 	set bin [expr {2*$pi/$N}]
-	set a [expr {$w0-0.3*$bin}]; set b [expr {$w0+0.3*$bin}]
+	if {$half eq ""} {set half [expr {0.3*$bin}]}
+	set a [expr {$w0-$half}]; set b [expr {$w0+$half}]
 	set g [expr {(sqrt(5)-1)/2}]
 	set c [expr {$b-$g*($b-$a)}]; set d [expr {$a+$g*($b-$a)}]
 	lassign [goertzel $xw $c] r i; set fc [expr {$r*$r+$i*$i}]
@@ -178,12 +195,14 @@ proc dist::refineW {xw w0} {
 #   clipped 1 when a sample is at the A/D limits
 #   band   the THD+N band used (radians per sample), "" when none: dist::band is ignored when it
 #          would leave out the second harmonic
-# or an error when the record has fewer than 4 periods or no harmonic below Nyquist.
+# or an error when the record has fewer than 4 periods or no harmonic below Nyquist.  With extras
+# 0 only w, dc, c and a are computed (thdn and noise are "", fold and clipped empty): what the FFT
+# panel and a reference channel need, in about half the time.
 #
 #Fewer than 4 periods: dc, the fundamental and its mirror at -w then lie within the window's main
 #lobe (4 bins either side) and pull on each other; THD+N, noise and the harmonics come out wrong by
 #up to 15 dB, depending on the start phase, and averaging doesn't remove it.
-proc dist::analyse {x {w ""}} {
+proc dist::analyse {x {w ""} {extras 1}} {
 	variable K
 	variable pi
 	variable foldBins
@@ -197,9 +216,11 @@ proc dist::analyse {x {w ""}} {
 	set xd [lmap v $x {expr {$v - $dc}}]
 	set xw [lmap v $xd g $win {expr {$v*$g}}]
 	if {$w eq ""} {
-		set w0 [crossingW $x]
-		if {$w0 eq ""} {error "fewer than 4 periods in the record"}
-		set w [refineW $xw $w0]
+		set peak [peakW $xd]
+		if {$peak eq ""} {error "no signal found"}
+		lassign $peak w0 half
+		if {($w0+$half)*$N/(2*$pi) < 4} {error "fewer than 4 periods in the record"}
+		set w [refineW $xw $w0 $half]
 	}
 	if {$w*$N/(2*$pi) < 4} {error "fewer than 4 periods in the record"}
 	set Kmax [kmax $w $N]
@@ -235,6 +256,9 @@ proc dist::analyse {x {w ""}} {
 		lappend a [list [expr {$re*cos($t) - $im*sin($t)}] [expr {$re*sin($t) + $im*cos($t)}]]
 		incr k
 	}
+	if {!$extras} {
+		return [dict create w $w dc $dc c $c a $a thdn "" noise "" fold {} clipped 0 band ""]
+	}
 	#THD+N residual: record minus dc and fundamental; noise: minus harmonics 2..K as well
 	set e1 [lmap v $xd f [fitSum $c $w $idx 1 1 $N] {expr {$v - $f - $dc2}}]
 	set eK [lmap v $e1 f [fitSum $c $w $idx 2 $Kuse $N] {expr {$v - $f}}]
@@ -269,9 +293,11 @@ proc dist::kmax {w N} {
 	expr {int(($pi - 2*2*$pi/$N)/$w)}
 }
 
-# The mean square of the part of e (N = 2^k samples) between 4 bins and wb radians per sample, from
-# its windowed spectrum: for white noise sigma^2 wb/pi.  The lowest 4 bins (the window's main lobe
-# around dc) are left out.
+# The mean square of the part of e (N = 2^k samples) from 0 to wb radians per sample, from its
+# windowed spectrum (one-sided: bin 0 once, the others twice): for white noise sigma^2 wb/pi.
+# e is the residual after the fitted dc, so bin 0 holds next to nothing; bins 1-3 (slow drift and
+# hum below 4 periods) count as they do without a band.  (They were left out, so the band made
+# THD+N lower than without one by whatever lay there, without saying so.)
 proc dist::bandPower {e wb} {
 	package require math::fourier
 	variable pi
@@ -282,11 +308,12 @@ proc dist::bandPower {e wb} {
 	set spec [::math::fourier::dft [lmap v $e g $win {expr {$v*$g}}]]
 	set kb [expr {min($N/2, int(floor($wb*$N/(2*$pi))))}]
 	set p 0.0
-	for {set k 4} {$k <= $kb} {incr k} {
+	for {set k 0} {$k <= $kb} {incr k} {
 		lassign [lindex $spec $k] re im
-		set p [expr {$p + $re*$re + $im*$im}]
+		set f [expr {($k == 0 || 2*$k == $N) ? 1 : 2}]
+		set p [expr {$p + $f*($re*$re + $im*$im)}]
 	}
-	expr {2*$p/($N*$g2)}
+	expr {$p/($N*$g2)}
 }
 
 # The sum of Re(c_k e^{ikwn}) for k = k1..k2 over n = 0..N-1 (c holds k = 1..)
@@ -301,17 +328,20 @@ proc dist::fitSum {c w idx k1 k2 N} {
 }
 # --- Accumulation over captures
 
-proc dist::reset {} {
-	variable acc
+#The accumulators are global arrays, by default dist::acc and dist::accPair (the Distortion
+#Analyzer's); the FFT panel's high-resolution THD keeps its own (accVar), with the same rules.
+proc dist::reset {{accVar ::dist::acc}} {
+	upvar #0 $accVar acc
 	array unset acc
 	array set acc {n 0 clipped 0 sumW 0.0 sumW2 0.0 sumThdn 0.0 sumNoise 0.0 sumDc 0.0 K 0
 		mode single fold {} foldCnt {}}
 }
 
 # Adds one analysed record (dist::analyse)
-proc dist::add {m} {
-	variable acc
+proc dist::add {m {accVar ::dist::acc}} {
+	upvar #0 $accVar acc
 	variable foldBins
+	if {![info exists acc(n)]} {reset $accVar}
 	if {$acc(n) == 0} {
 		set acc(K) [llength [dict get $m a]]
 		for {set k 1} {$k <= $acc(K)} {incr k} {
@@ -327,8 +357,11 @@ proc dist::add {m} {
 	set w [dict get $m w]
 	set acc(sumW) [expr {$acc(sumW) + $w}]
 	set acc(sumW2) [expr {$acc(sumW2) + $w*$w}]
-	set acc(sumThdn) [expr {$acc(sumThdn) + [dict get $m thdn]}]
-	set acc(sumNoise) [expr {$acc(sumNoise) + [dict get $m noise]}]
+	#("" when analysed without extras)
+	if {[dict get $m thdn] ne ""} {
+		set acc(sumThdn) [expr {$acc(sumThdn) + [dict get $m thdn]}]
+		set acc(sumNoise) [expr {$acc(sumNoise) + [dict get $m noise]}]
+	}
 	set acc(sumDc) [expr {$acc(sumDc) + [dict get $m dc]}]
 	set k 1
 	foreach ak [dict get $m a] {
@@ -339,9 +372,11 @@ proc dist::add {m} {
 		set acc(s2,$k) [expr {$acc(s2,$k) + $re*$re + $im*$im}]
 		incr k
 	}
-	lassign [dict get $m fold] fs fc
-	set acc(fold) [lmap a $acc(fold) b $fs {expr {$a+$b}}]
-	set acc(foldCnt) [lmap a $acc(foldCnt) b $fc {expr {$a+$b}}]
+	if {[llength [dict get $m fold]]} {
+		lassign [dict get $m fold] fs fc
+		set acc(fold) [lmap a $acc(fold) b $fs {expr {$a+$b}}]
+		set acc(foldCnt) [lmap a $acc(foldCnt) b $fc {expr {$a+$b}}]
+	}
 }
 
 # The averages so far: a dict with
@@ -364,8 +399,8 @@ proc dist::add {m} {
 #   noise        mean of the same without harmonics 2..K (ratio)
 #   residual     mean THD+N residual per bin of the fundamental's phase (A/D codes): the shape of
 #                the distortion over one period, with the noise averaged down
-proc dist::results {} {
-	variable acc
+proc dist::results {{accVar ::dist::acc}} {
+	upvar #0 $accVar acc
 	set n $acc(n)
 	if {$n == 0} {error "no captures"}
 	set w [expr {$acc(sumW)/$n}]
@@ -415,12 +450,38 @@ proc dist::db {ratio} {
 	expr {20*log10($ratio)}
 }
 
+# The most a harmonic that doesn't stand out of the noise of the average can be, in dB relative to
+# the fundamental, from its noise (noiseDb, as dist::results gives it) after n captures: the level at
+# which it would have counted (dist::margin).  The Distortion Analyzer and the FFT panel both show
+# this for such a harmonic, and THD's upper limit is the sum of these.
+proc dist::limitDb {noiseDb n} {
+	if {$n < 2 || $noiseDb <= -999} {return -999.0}
+	expr {$noiseDb + 10*log10([margin $n])}
+}
+
+# Rules the Distortion Analyzer and the FFT panel share for whether a capture is used:
+# An error unless the fundamental of an analysed record (dist::analyse) is at least 4 A/D steps
+# high (step in the record's units): smaller, the converter's own steps are a large part of it.
+proc dist::checkSize {m step} {
+	lassign [lindex [dict get $m a] 0] re im
+	if {hypot($re,$im) < 4*$step} {
+		error "the signal is less than 4 A/D steps high"
+	}
+}
+
+# Whether a capture's A/D codes reach the converter's limits (mid: the mid-scale code, 1023 on the
+# CGM-101): such a capture is left out
+proc dist::clippedCodes {samples mid} {
+	expr {[tcl::mathfunc::min {*}$samples] <= 1 || [tcl::mathfunc::max {*}$samples] >= 2*$mid}
+}
+
 # --- Two channels
 
-# Measures A and B at A's frequency, both aligned to A's fundamental: {mA mB}
-proc dist::analysePair {xA xB} {
-	set mA [analyse $xA]
-	set mB [analyse $xB [dict get $mA w]]
+# Measures A and B at A's frequency, both aligned to A's fundamental: {mA mB}.  A, the reference
+# (the circuit's input), only needs its harmonics; extras as in dist::analyse, for B.
+proc dist::analysePair {xA xB {extras 1}} {
+	set mA [analyse $xA "" 0]
+	set mB [analyse $xB [dict get $mA w] $extras]
 	#B's harmonics rotated by A's fundamental phase (analyse aligned them to B's own)
 	lassign [lindex [dict get $mA c] 0] r i
 	set phi [expr {atan2($i,$r)}]
@@ -436,16 +497,26 @@ proc dist::analysePair {xA xB} {
 	list $mA $mB
 }
 
-proc dist::resetPair {} {
-	variable accPair
+proc dist::resetPair {{accVar ::dist::accPair}} {
+	upvar #0 $accVar accPair
 	array unset accPair
 	set accPair(n) 0
 }
 
-# Adds a pair (dist::analysePair).  gains: "" (flat gain and pure delay from the fundamental),
-# "invert" (the same for an inverting device), or a list of {re im} for k = 1..K
-proc dist::addPair {pair {gains ""}} {
-	variable accPair
+# Adds a pair (dist::analysePair).  gains: how the circuit's gain at harmonic k, G_k, follows from
+# its gain at the fundamental, G_1 = B_1/A_1:
+#   "" or normal  a flat gain with a pure delay: G_k = |G_1| exp(i k arg G_1)
+#   invert        the same for an inverting circuit: G_k = -|G_1| exp(i k arg(-G_1))
+#   auto          both kept; dist::resultsPair takes the one that fits the even harmonics
+#   a list        of measured {re im} for k = 1..K (e.g. from the network analyser)
+#The two flat models give the same G_k for odd k and opposite ones for even k: the fundamental
+#alone can't tell an inverting circuit from one that shifts the phase by more than 90 degrees (a
+#delay, a filter).  Taking more than 90 degrees as inverting (as before) left the input's even
+#harmonics in the result, twice over, for such a circuit.  The even harmonics tell: with the right
+#model the input's even harmonics cancel, with the wrong one they double.
+proc dist::addPair {pair {gains ""} {accVar ::dist::accPair}} {
+	upvar #0 $accVar accPair
+	if {![info exists accPair(n)]} {resetPair $accVar}
 	lassign $pair mA mB
 	set aA [dict get $mA a]; set aB [dict get $mB a]
 	set K [expr {min([llength $aA], [llength $aB])}]
@@ -455,10 +526,18 @@ proc dist::addPair {pair {gains ""}} {
 	set d [expr {$ar*$ar + $ai*$ai}]
 	set gr [expr {($br*$ar + $bi*$ai)/$d}]; set gi [expr {($bi*$ar - $br*$ai)/$d}]
 	set gmag [expr {hypot($gr,$gi)}]
+	switch -- $gains {
+		"" - normal {set mode normal; set signs {1}}
+		invert {set mode invert; set signs {-1}}
+		auto {set mode auto; set signs {1 -1}}
+		default {set mode list; set signs {1}}
+	}
 	if {$accPair(n) == 0} {
 		set accPair(K) $K
+		set accPair(mode) $mode
 		for {set k 1} {$k <= $K} {incr k} {
-			foreach v {dr di d2 ar ai br bi} {set accPair($v,$k) 0.0}
+			foreach v {ar ai br bi} {set accPair($v,$k) 0.0}
+			foreach s {1 -1} {foreach v {dr di d2} {set accPair($v,$k,$s) 0.0}}
 		}
 		set accPair(gr) 0.0; set accPair(gi) 0.0
 	}
@@ -466,40 +545,58 @@ proc dist::addPair {pair {gains ""}} {
 	incr accPair(n)
 	set accPair(gr) [expr {$accPair(gr) + $gr}]; set accPair(gi) [expr {$accPair(gi) + $gi}]
 	for {set k 1} {$k <= $accPair(K)} {incr k} {
-		if {$gains eq "" || $gains eq "invert"} {
-			set sign [expr {$gains eq "invert" ? -1.0 : 1.0}]
-			set p [expr {$k*atan2($sign*$gi, $sign*$gr)}]
-			set Gr [expr {$sign*$gmag*cos($p)}]; set Gi [expr {$sign*$gmag*sin($p)}]
-		} else {
-			lassign [lindex $gains [expr {$k-1}]] Gr Gi
-		}
 		lassign [lindex $aA [expr {$k-1}]] xr xi
 		lassign [lindex $aB [expr {$k-1}]] yr yi
-		#device's own: B_k - G_k A_k
-		set dr [expr {$yr - ($Gr*$xr - $Gi*$xi)}]
-		set di [expr {$yi - ($Gr*$xi + $Gi*$xr)}]
-		set accPair(dr,$k) [expr {$accPair(dr,$k) + $dr}]
-		set accPair(di,$k) [expr {$accPair(di,$k) + $di}]
-		set accPair(d2,$k) [expr {$accPair(d2,$k) + $dr*$dr + $di*$di}]
+		foreach s $signs {
+			if {$mode eq "list"} {
+				lassign [lindex $gains [expr {$k-1}]] Gr Gi
+			} else {
+				set p [expr {$k*atan2($s*$gi, $s*$gr)}]
+				set Gr [expr {$s*$gmag*cos($p)}]; set Gi [expr {$s*$gmag*sin($p)}]
+			}
+			#device's own: B_k - G_k A_k
+			set dr [expr {$yr - ($Gr*$xr - $Gi*$xi)}]
+			set di [expr {$yi - ($Gr*$xi + $Gi*$xr)}]
+			set accPair(dr,$k,$s) [expr {$accPair(dr,$k,$s) + $dr}]
+			set accPair(di,$k,$s) [expr {$accPair(di,$k,$s) + $di}]
+			set accPair(d2,$k,$s) [expr {$accPair(d2,$k,$s) + $dr*$dr + $di*$di}]
+		}
 		foreach {v val} [list ar $xr ai $xi br $yr bi $yi] {set accPair($v,$k) [expr {$accPair($v,$k) + $val}]}
 	}
 }
 
 # The device's own harmonics relative to B's fundamental: a dict with n, gain {re im} (B_1/A_1),
-# h {k levelDb noiseDb found} for k = 2..K, thd, thdLimit and found as in dist::results, and
-# source: A's harmonics {k levelDb} relative to A's fundamental
-proc dist::resultsPair {} {
-	variable accPair
+# h {k levelDb noiseDb found} for k = 2..K, thd, thdLimit and found as in dist::results, source:
+# A's harmonics {k levelDb} relative to A's fundamental, and
+#   inverting  1 when the inverting model is used
+#   decided    with auto: 1 when the even harmonics tell the models apart (the wrong one leaves at
+#              least twice the power there), 0 when the input has too little even-harmonic content
+#              to tell, so the choice makes little difference; 1 for a fixed model
+proc dist::resultsPair {{accVar ::dist::accPair}} {
+	upvar #0 $accVar accPair
 	set n $accPair(n)
 	if {$n == 0} {error "no captures"}
 	set b1 [expr {hypot($accPair(br,1)/$n, $accPair(bi,1)/$n)}]
 	set a1 [expr {hypot($accPair(ar,1)/$n, $accPair(ai,1)/$n)}]
+	set s 1; set decided 1
+	switch -- $accPair(mode) {
+		invert {set s -1}
+		auto {
+			set e(1) 0.0; set e(-1) 0.0
+			for {set k 2} {$k <= $accPair(K)} {incr k 2} {
+				foreach t {1 -1} {set e($t) [expr {$e($t) + $accPair(d2,$k,$t)}]}
+			}
+			set s [expr {$e(-1) < $e(1) ? -1 : 1}]
+			set lo [expr {min($e(1), $e(-1))}]; set hi [expr {max($e(1), $e(-1))}]
+			set decided [expr {$hi > 0 && $hi >= 2*$lo}]
+		}
+	}
 	set margin [margin $n]
 	set h {}; set src {}; set sum2 0.0; set limit2 0.0; set found 0
 	for {set k 2} {$k <= $accPair(K)} {incr k} {
-		set mr [expr {$accPair(dr,$k)/$n}]; set mi [expr {$accPair(di,$k)/$n}]
+		set mr [expr {$accPair(dr,$k,$s)/$n}]; set mi [expr {$accPair(di,$k,$s)/$n}]
 		set mag2 [expr {$mr*$mr + $mi*$mi}]
-		set pw [expr {$accPair(d2,$k)/$n}]
+		set pw [expr {$accPair(d2,$k,$s)/$n}]
 		set var [expr {$n > 1 ? max(0.0, ($pw - $mag2)*$n/($n-1))/$n : 0.0}]
 		set isFound [expr {$n < 2 || $mag2 > $margin*$var}]
 		lappend h [list $k [db [expr {sqrt($mag2)/$b1}]] [db [expr {sqrt($var)/$b1}]] $isFound]
@@ -513,7 +610,7 @@ proc dist::resultsPair {} {
 	}
 	dict create n $n gain [list [expr {$accPair(gr)/$n}] [expr {$accPair(gi)/$n}]] \
 		h $h thd [expr {sqrt($sum2)/$b1}] thdLimit [expr {$found ? 0.0 : sqrt($limit2)/$b1}] \
-		found $found source $src
+		found $found source $src inverting [expr {$s < 0}] decided $decided
 }
 
 dist::reset

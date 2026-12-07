@@ -305,6 +305,30 @@ Settings and generator
  -80 dB with H2-H50 at 16 captures.  With none above the noise THD shows as an upper limit
  ("< ... dB"), like the FFT panel.  The bars, the table's "<" and the CSV ("Above noise" column)
  use the same test
+-Distortion Analyzer and the FFT panel's High-Resolution THD:
+ -One measurement: the FFT panel uses the Distortion Analyzer's engine with accumulators of its own.
+  It used its own rules: the frequency from the centroid of the spectral peak (not refined, so the
+  higher harmonics were measured off their frequency), harmonics up to 4 bins below half the
+  sample rate instead of 2, at least 6 periods instead of 4, no correction for the leakage between
+  harmonics, and clipped captures kept.  Both now leave out clipped captures and signals less than 4
+  A/D steps high, and show a harmonic within the noise as the most it can be ("<x")
+ -Auto polarity (Subtract the other channel): told from the input's even harmonics, which cancel
+  with the right model and double with the wrong one.  More than 90 degrees phase shift used to count
+  as inverting, so a circuit with a delay or a filter's lag was taken as inverting and its input's
+  even harmonics were added to the result (simulated, 120 degree lag: H2 -43.7 dB instead of -70,
+  and an H4 of -64 dB that isn't there).  The window says how it was decided, and when the input's
+  even harmonics are too small to tell (it then makes little difference)
+ -Frequency: from the spectrum's largest peak, refined to its exact maximum.  The level crossings
+  used before miscounted on small, noisy signals (simulated, 8 codes amplitude in 2.5 codes rms
+  noise: 20 of 20 captures wrong by up to 1900 Hz; now all within 1.3 Hz)
+ -A setting changed in the window just after a range or timebase change no longer lets the second
+  capture taken with the old range into the new average
+ -THD shows "0 %: no harmonic measured" or "<-200 dB" instead of "-inf" (also in the CSV file)
+ -THD+N with a band includes what lies below 4 bins (slow drift, hum): it was left out without a
+  word (a 100 Hz hum at -50 dBc read -64 dB in the band)
+-Precise Sine: moving the frequency calibration slider keeps the generator's power-of-two frequency
+ word, and the frequency shown follows the calibration.  It used to send the shown frequency with
+ the new calibration, so the word was no longer a power of two and spurs came back
 -Graticule image: colour names with a space (e.g. "slate gray" from an older color.cfg) are drawn
  again; the image put took them apart and drew nothing
 -README: screenshots of the oscilloscope, network analyzer and Distortion Analyzer

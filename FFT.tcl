@@ -58,15 +58,13 @@ variable hrEnable 0
 variable hrCount 64
 #Subtract the harmonics already present on the other channel (the circuit's input)
 variable hrReference 0
-#Whether the circuit inverts: auto (detected from the fundamentals' phases), normal or inverting
+#Whether the circuit inverts: auto (told from the input's even harmonics), normal or inverting
 variable hrPolarity auto
 variable hrMaxHarmonic 10
 variable hrText "Off"
 #Sums of the block being averaged, and the results of the last completed block
 variable hrAcc {}
 variable hrDoneText ""
-#Blackman-Harris window weights by record length
-variable hrWindows {}
 
 }
 
@@ -317,7 +315,7 @@ proc fft::createFFT {} {
 	}
 
 	label .fft.hr.note	\
-		-text "Reference: the other channel on the circuit's\ninput. Assumes the circuit's gain is flat up\nto the 10th harmonic. Auto takes a phase shift\nof more than 90 degrees as inverting."	\
+		-text "Reference: the other channel on the circuit's\ninput. Assumes the circuit's gain is flat up\nto the 10th harmonic. Auto tells an inverting\ncircuit by the input's even harmonics. The\nsame measurement as Tools > Distortion Analyzer."	\
 		-justify left
 
 	button .fft.hr.restart	\
@@ -330,7 +328,7 @@ proc fft::createFFT {} {
 		-justify left	\
 		-anchor nw	\
 		-width 38	\
-		-height 19	\
+		-height 21	\
 		-relief sunken
 
 	grid .fft.hr.title -row 0 -column 0 -columnspan 2 -sticky we
@@ -898,195 +896,57 @@ proc fft::resetHighRes {} {
 	variable hrText [expr {$fft::hrEnable ? "Waiting for a capture..." : "Off"}]
 }
 
-# fft::hrPrepare
-#
-# The first 2^k samples (1024 at most) of a list of voltages, with the mean removed and a 4-term
-# Blackman-Harris window applied (leakage of a tone is below -92 dB four bins away from it).
-# Returns {windowed samples, sum of the window weights}, or "" for fewer than 64 samples.
-proc fft::hrPrepare {volts} {
-	variable hrWindows
-
-	set n 1024
-	while {$n > [llength $volts]} {set n [expr {$n/2}]}
-	if {$n < 64} {return ""}
-	set volts [lrange $volts 0 [expr {$n-1}]]
-	if {![dict exists $hrWindows $n]} {
-		set weights {}
-		for {set i 0} {$i < $n} {incr i} {
-			set a [expr {2*$::pi*$i/$n}]
-			lappend weights [expr {0.35875 - 0.48829*cos($a) + 0.14128*cos(2*$a) - 0.01168*cos(3*$a)}]
-		}
-		dict set hrWindows $n [list $weights [tcl::mathop::+ {*}$weights]]
-	}
-	lassign [dict get $hrWindows $n] weights sum
-	set mean [expr {[tcl::mathop::+ {*}$volts]/double($n)}]
-	return [list [lmap v $volts w $weights {expr {($v-$mean)*$w}}] $sum]
-}
-
-# fft::hrFundamental
-#
-# Position of the largest spectral peak of windowed samples, in FFT bins (fractional: the
-# centroid of the peak), or "" if there is none clear of DC and of the Nyquist frequency.
-proc fft::hrFundamental {windowed} {
-	set n [llength $windowed]
-	set power {}
-	foreach bin [lrange [::math::fourier::dft $windowed] 0 [expr {$n/2}]] {
-		lassign $bin re im
-		lappend power [expr {$re*$re + $im*$im}]
-	}
-	set peak 0
-	set best 0.0
-	for {set k 4} {$k <= $n/2-4} {incr k} {
-		if {[lindex $power $k] > $best} {
-			set best [lindex $power $k]
-			set peak $k
-		}
-	}
-	if {!$peak} {return ""}
-	set weighted 0.0
-	set total 0.0
-	for {set k [expr {$peak-3}]} {$k <= $peak+3} {incr k} {
-		set p [lindex $power $k]
-		set weighted [expr {$weighted + $k*$p}]
-		set total [expr {$total + $p}]
-	}
-	return [expr {$weighted/$total}]
-}
-
-# fft::hrTone
-#
-# Complex amplitude {re im} of the component at "bin" (FFT bins, fractional) of windowed samples:
-# the sum of sample x exp(-j 2 pi bin i/n).  The rotation is advanced by recurrence instead of
-# calling cos and sin for every sample.
-proc fft::hrTone {windowed bin} {
-	set step [expr {2*$::pi*$bin/[llength $windowed]}]
-	set cd [expr {cos($step)}]
-	set sd [expr {sin($step)}]
-	set c 1.0
-	set s 0.0
-	set re 0.0
-	set im 0.0
-	foreach v $windowed {
-		set re [expr {$re + $v*$c}]
-		set im [expr {$im - $v*$s}]
-		set t [expr {$c*$cd - $s*$sd}]
-		set s [expr {$s*$cd + $c*$sd}]
-		set c $t
-	}
-	return [list $re $im]
-}
-
-# fft::hrHarmonics
-#
-# Fundamental and harmonics 2..maxH of prepared samples (fft::hrPrepare) for a fundamental at "bin".
-# Returns {amplitude phase harmonics}: the fundamental's amplitude (volts) and phase, and one {re im}
-# per harmonic relative to the fundamental (amplitude 1, phase 0), which is the same in every capture
-# whatever the phase the capture started at.  "" stands for a harmonic too close to the Nyquist
-# frequency.  Returns "" without a fundamental.
-proc fft::hrHarmonics {prepared bin maxH} {
-	lassign $prepared windowed sum
-	set n [llength $windowed]
-	lassign [fft::hrTone $windowed $bin] re1 im1
-	set amp1 [expr {hypot($re1, $im1)}]
-	if {$amp1 <= 0} {return ""}
-	set phase [expr {atan2($im1, $re1)}]
-	set harmonics {}
-	for {set h 2} {$h <= $maxH} {incr h} {
-		if {$h*$bin > $n/2 - 4} {
-			lappend harmonics ""
-			continue
-		}
-		lassign [fft::hrTone $windowed [expr {$h*$bin}]] re im
-		#Turn back by h times the fundamental's phase and scale to the fundamental
-		set c [expr {cos($h*$phase)}]
-		set s [expr {sin($h*$phase)}]
-		lappend harmonics [list [expr {($re*$c + $im*$s)/$amp1}] [expr {($im*$c - $re*$s)/$amp1}]]
-	}
-	return [list [expr {2*$amp1/$sum}] $phase $harmonics]
-}
-
-# fft::hrAdd
-#
-# Adds one capture's harmonics (list of {re im} or "") to running sums {re im power} per harmonic
-proc fft::hrAdd {sums harmonics} {
-	if {![llength $sums]} {set sums [lrepeat [llength $harmonics] {0.0 0.0 0.0}]}
-	return [lmap sum $sums value $harmonics {
-		if {$value eq ""} {
-			set sum
-		} else {
-			lassign $sum re im power
-			lassign $value vr vi
-			list [expr {$re+$vr}] [expr {$im+$vi}] [expr {$power + $vr*$vr + $vi*$vi}]
-		}
-	}]
-}
-
-# fft::hrLevels
-#
-# Averaged harmonic levels from the sums of n captures: one {power found} per harmonic.  With found
-# 1, power is the harmonic's power relative to the fundamental (noise removed).  With found 0 the
-# harmonic does not stand out of the noise left after averaging, and power is the smallest level
-# that would have.
-proc fft::hrLevels {sums n} {
-	#How far above the noise of the average a harmonic must be: set so that noise alone passes
-	#once in 1000 times.  The noise is itself estimated from the n captures, so few captures need a
-	#larger margin (999 for 2 captures, 8.8 for 16, 7.3 for 64).
-	if {$n >= 2} {
-		set margin [expr {($n-1)*(pow(1000.0, 1.0/($n-1)) - 1)}]
-	}
-	set levels {}
-	foreach sum $sums {
-		lassign $sum re im power
-		set mean [expr {($re*$re + $im*$im)/double($n*$n)}]
-		if {$n < 2} {
-			lappend levels [list $mean 1]
-			continue
-		}
-		#Variance of the average, from the scatter between the captures
-		set variance [expr {max(0.0, $power/$n - $mean)/($n-1)}]
-		if {$mean > $margin*$variance} {
-			lappend levels [list [expr {$mean - $variance}] 1]
-		} else {
-			lappend levels [list [expr {$margin*$variance}] 0]
-		}
-	}
-	return $levels
-}
-
 # fft::hrColumn
 #
-# One column of the high-resolution THD table for a set of levels (fft::hrLevels): a text per
-# harmonic in dB relative to the fundamental ("<-95" = below what could be seen), then THD in
-# percent and in dB.  valid has a 0 for every harmonic that could not be measured.
-proc fft::hrColumn {levels valid} {
+# One column of the high-resolution THD table from dist::results or dist::resultsPair after n
+# captures: a text per harmonic 2..maxH in dB relative to the fundamental, as the Distortion
+# Analyzer shows them (the averaged level when the harmonic stands out of the noise of the average,
+# otherwise "<" the most it can be, dist::limitDb; "-" above the highest harmonic measured), then
+# THD in percent and in dB ("<" an upper limit when no harmonic stands out).
+proc fft::hrColumn {r n maxH} {
 	set column {}
-	set thd 0.0
-	set limit 0.0
-	set found 0
-	foreach level $levels ok $valid {
-		if {!$ok} {
+	set h [dict get $r h]
+	for {set k 2} {$k <= $maxH} {incr k} {
+		set row [lindex $h [expr {$k-2}]]
+		if {$row eq ""} {
 			lappend column "-"
 			continue
 		}
-		lassign $level power isFound
-		set dB [expr {$power > 1e-20 ? 10*log10($power) : -200.0}]
-		if {$isFound} {
-			lappend column [format %.1f $dB]
-			set thd [expr {$thd + $power}]
-			set found 1
+		lassign $row kk level noise
+		if {[lindex $row end] || $n < 2} {
+			lappend column [format %.1f $level]
 		} else {
-			lappend column "<[format %.0f $dB]"
-			set limit [expr {$limit + $power}]
+			lappend column "<[format %.0f [dist::limitDb $noise $n]]"
 		}
 	}
-	if {$found} {
-		lappend column [format %.4f [expr {100*sqrt($thd)}]] [format %.1f [expr {10*log10($thd)}]]
-	} elseif {$limit > 1e-20} {
-		lappend column "<[format %.4f [expr {100*sqrt($limit)}]]" "<[format %.0f [expr {10*log10($limit)}]]"
+	set thd [dict get $r thd]
+	set limit [dict get $r thdLimit]
+	if {[dict get $r found] > 0 && $thd > 1e-10} {
+		lappend column [format %.4f [expr {100*$thd}]] [format %.1f [expr {20*log10($thd)}]]
+	} elseif {[dict get $r found] == 0 && $limit > 1e-10} {
+		lappend column "<[format %.4f [expr {100*$limit}]]" "<[format %.0f [expr {20*log10($limit)}]]"
 	} else {
 		lappend column "0" "-"
 	}
 	return $column
+}
+
+# fft::hrWrap
+#
+# A text broken into lines of at most width characters (the result label has a fixed width)
+proc fft::hrWrap {text width} {
+	set lines {}
+	set line ""
+	foreach word [split $text " "] {
+		if {$line ne "" && [string length "$line $word"] > $width} {
+			lappend lines $line
+			set line $word
+		} else {
+			set line [expr {$line eq "" ? $word : "$line $word"}]
+		}
+	}
+	lappend lines $line
+	join $lines \n
 }
 
 # fft::updateHighRes
@@ -1096,6 +956,15 @@ proc fft::hrColumn {levels valid} {
 # values are averaged over hrCount captures: noise averages out, harmonics that are really in the
 # signal remain.  With "Subtract reference" the other channel is taken as the circuit's input and
 # its harmonics (the generator's own distortion) are subtracted, leaving what the circuit added.
+#
+# The measurement is the Distortion Analyzer's (distortion.tcl), with accumulators of its own
+# (fft::hrSrc, fft::hrRef, fft::hrPair), so both give the same figures for the same captures: the
+# frequency from the spectrum's peak refined to the exact maximum, harmonics up to 2 bins below
+# half the sample rate with the leakage between them taken out, at least 4 periods and 4 A/D steps,
+# clipped captures left out, a harmonic counted when it passes the 1-in-1000 noise test, and the
+# circuit's polarity told from the input's even harmonics.  (It used its own: the centroid of the
+# peak, 4 bins from half the sample rate, at least 6 periods, clipped captures kept, and more than
+# 90 degrees phase shift taken as inverting.)
 proc fft::updateHighRes {} {
 	variable hrAcc
 	variable hrDoneText
@@ -1109,43 +978,44 @@ proc fft::updateHighRes {} {
 	set useRef $fft::hrReference
 	set count $fft::hrCount
 	set raw [lrange [lindex $scope::scopeData [expr {$source eq "A" ? 0 : 1}]] 0 1023]
-	set prepared [fft::hrPrepare [vertical::sampleVoltages $raw $source]]
-	if {$prepared eq ""} {
+	set rawRef [lrange [lindex $scope::scopeData [expr {$other eq "A" ? 0 : 1}]] 0 1023]
+	if {[llength $raw] < 64 || ($useRef && [llength $rawRef] != [llength $raw])} {
 		set hrAcc {}
 		set hrText "No data."
 		return
 	}
-	set preparedRef ""
-	if {$useRef} {
-		set rawRef [lrange [lindex $scope::scopeData [expr {$other eq "A" ? 0 : 1}]] 0 1023]
-		set preparedRef [fft::hrPrepare [vertical::sampleVoltages $rawRef $other]]
-	}
-	set n [llength [lindex $prepared 0]]
+	set snap [vertical::conversionSnapshot $source]
+	set snapRef [vertical::conversionSnapshot $other]
+	set fs [timebase::getSamplingRate]
 
-	#The fundamental is the largest peak; with a reference it is taken from there (the cleaner signal)
-	if {$preparedRef ne ""} {
-		set bin [fft::hrFundamental [lindex $preparedRef 0]]
-	} else {
-		set bin [fft::hrFundamental [lindex $prepared 0]]
-	}
-	set measured ""
-	if {($bin ne "") && ($bin >= 6)} {
-		set measured [fft::hrHarmonics $prepared $bin $hrMaxHarmonic]
-	}
-	if {($measured eq "") || ([lindex $measured 0] < 4*[vertical::getStepSize $source])} {
+	set dist::K $hrMaxHarmonic
+	if {[catch {
+		set volts [vertical::snapshotVoltages $raw $snap]
+		if {$useRef} {
+			#The reference (the circuit's input) first: the fundamental is measured there
+			lassign [dist::analysePair [vertical::snapshotVoltages $rawRef $snapRef] $volts 0] mR mM
+			dist::checkSize $mR [lindex $snapRef 1]
+		} else {
+			set mM [dist::analyse $volts "" 0]
+		}
+		dist::checkSize $mM [lindex $snap 1]
+	} msg]} {
 		set hrAcc {}
 		set hrDoneText ""
-		set hrText "No signal found on channel $source.\n\nNeeds at least 6 cycles of a signal\nthat is a few A/D steps high."
+		set channels [expr {$useRef ? "$source or $other" : $source}]
+		set hrText [fft::hrWrap "No usable signal on channel $channels: $msg.  Needs at least 4 periods of a signal at least 4 A/D steps high." 38]
 		return
 	}
-	lassign $measured amplitude phase harmonics
+	set w [dict get $mM w]
+	lassign [lindex [dict get $mM a] 0] re im
+	set amplitude [expr {hypot($re,$im)}]
 
-	#Start a new average when a setting or the signal has changed
-	set signature [list $source $useRef $fft::hrPolarity $count $n [timebase::getSamplingRate]	\
-		[vertical::conversionSnapshot A] [vertical::conversionSnapshot B]]
+	#Start a new average when a setting or the signal has changed (frequency by 1%, amplitude by 10%)
+	set signature [list $source $useRef $fft::hrPolarity $count [llength $raw] $fs $snap	\
+		[expr {$useRef ? $snapRef : ""}]]
 	if {[llength $hrAcc]} {
 		set changed [expr {([dict get $hrAcc signature] ne $signature)
-			|| (abs($bin - [dict get $hrAcc bin]) > 0.3)
+			|| (abs($w/[dict get $hrAcc w] - 1) > 0.01)
 			|| (abs($amplitude/[dict get $hrAcc amplitude] - 1) > 0.1)}]
 		if {$changed} {
 			set hrAcc {}
@@ -1153,74 +1023,67 @@ proc fft::updateHighRes {} {
 		}
 	}
 	if {![llength $hrAcc]} {
-		set hrAcc [dict create signature $signature bin $bin amplitude $amplitude captures 0	\
-			sumBin 0.0 sumAmplitude 0.0 used 0.0 clipped 0 inverted 0 source {} reference {} added {}]
+		set hrAcc [dict create signature $signature w $w amplitude $amplitude captures 0	\
+			sumAmplitude 0.0 used 0.0 clipped 0]
+		dist::reset ::fft::hrSrc
+		dist::reset ::fft::hrRef
+		dist::resetPair ::fft::hrPair
 	}
 
-	#How much of the A/D range the signal uses
-	set mid [lindex [vertical::conversionSnapshot $source] 0]
+	#How much of the A/D range the signal uses; clipped captures are left out
+	set mid [lindex $snap 0]
 	set low [tcl::mathfunc::min {*}$raw]
 	set high [tcl::mathfunc::max {*}$raw]
 	dict set hrAcc used [expr {max([dict get $hrAcc used], ($mid-$low)/($mid+0.5), ($high-$mid)/($mid+0.5))}]
-	if {($low <= 0) || ($high >= 2*$mid+1)} {dict set hrAcc clipped 1}
-
-	dict incr hrAcc captures
-	dict set hrAcc sumBin [expr {[dict get $hrAcc sumBin] + $bin}]
-	dict set hrAcc sumAmplitude [expr {[dict get $hrAcc sumAmplitude] + $amplitude}]
-	dict set hrAcc source [fft::hrAdd [dict get $hrAcc source] $harmonics]
-
-	if {$preparedRef ne ""} {
-		set reference [fft::hrHarmonics $preparedRef $bin $hrMaxHarmonic]
-		if {$reference ne ""} {
-			lassign $reference refAmplitude refPhase refHarmonics
-			#An inverting circuit turns the even harmonics around (relative to its own fundamental);
-			#a delay changes nothing.  Auto takes more than a quarter period apart as inverting.
-			switch $fft::hrPolarity {
-				inverting {set inverted 1}
-				normal    {set inverted 0}
-				default   {set inverted [expr {cos($phase - $refPhase) < 0}]}
-			}
-			dict incr hrAcc inverted $inverted
-			set added {}
-			set h 2
-			foreach value $harmonics refValue $refHarmonics {
-				if {($value eq "") || ($refValue eq "")} {
-					lappend added ""
-				} else {
-					set sign [expr {($inverted && ($h % 2 == 0)) ? -1 : 1}]
-					lappend added [list [expr {[lindex $value 0] - $sign*[lindex $refValue 0]}]	\
-						[expr {[lindex $value 1] - $sign*[lindex $refValue 1]}]]
-				}
-				incr h
-			}
-			dict set hrAcc reference [fft::hrAdd [dict get $hrAcc reference] $refHarmonics]
-			dict set hrAcc added [fft::hrAdd [dict get $hrAcc added] $added]
+	if {[dist::clippedCodes $raw $mid] || ($useRef && [dist::clippedCodes $rawRef [lindex $snapRef 0]])} {
+		dict incr hrAcc clipped
+	} else {
+		dict incr hrAcc captures
+		dict set hrAcc sumAmplitude [expr {[dict get $hrAcc sumAmplitude] + $amplitude}]
+		dist::add $mM ::fft::hrSrc
+		if {$useRef} {
+			dist::add $mR ::fft::hrRef
+			dist::addPair [list $mR $mM] [dict get {auto auto normal normal inverting invert} $fft::hrPolarity] ::fft::hrPair
 		}
+	}
+	set captures [dict get $hrAcc captures]
+	set clipped [dict get $hrAcc clipped]
+	if {$captures == 0} {
+		set hrText [fft::hrWrap "Channel $source: $clipped clipped captures left out.  Lower the amplitude or choose a larger V/div." 38]
+		return
 	}
 
 	#The table
-	set captures [dict get $hrAcc captures]
-	set meanBin [expr {[dict get $hrAcc sumBin]/$captures}]
-	set frequency [expr {$meanBin*[timebase::getSamplingRate]/$n}]
+	set rS [dist::results ::fft::hrSrc]
+	set frequency [expr {[dict get $rS w]*$fs/(2*$::pi)}]
 	if {$frequency >= 1000} {
 		set frequency "[format %.4f [expr {$frequency/1000.0}]] kHz"
 	} else {
 		set frequency "[format %.2f $frequency] Hz"
 	}
-	set valid {}
-	foreach value $harmonics {lappend valid [expr {$value ne ""}]}
-	set columns [list [fft::hrColumn [fft::hrLevels [dict get $hrAcc source] $captures] $valid]]
+	set columns [list [fft::hrColumn $rS $captures $hrMaxHarmonic]]
 	set heading [format "%-6s %9s" "" "Ch $source"]
-	if {[llength [dict get $hrAcc added]]} {
-		lappend columns [fft::hrColumn [fft::hrLevels [dict get $hrAcc reference] $captures] $valid]
-		lappend columns [fft::hrColumn [fft::hrLevels [dict get $hrAcc added] $captures] $valid]
+	if {$useRef} {
+		set rP [dist::resultsPair ::fft::hrPair]
+		lappend columns [fft::hrColumn [dist::results ::fft::hrRef] $captures $hrMaxHarmonic]
+		lappend columns [fft::hrColumn $rP $captures $hrMaxHarmonic]
 		append heading [format " %9s %9s" "Ch $other" "Added"]
 	}
 	set lines [list "Channel $source: $captures of $count captures"	\
 		"Fundamental $frequency, [format %.3f [expr {[dict get $hrAcc sumAmplitude]/$captures}]] V"	\
-		"A/D range used: [format %.0f [expr {100*[dict get $hrAcc used]}]] %[expr {[dict get $hrAcc clipped] ? "  CLIPPING" : ""}]"]
-	if {[llength [dict get $hrAcc added]]} {
-		lappend lines "Circuit: [expr {2*[dict get $hrAcc inverted] > $captures ? "inverting" : "not inverting"}][expr {$fft::hrPolarity eq "auto" ? " (detected)" : " (set)"}]"
+		"A/D range used: [format %.0f [expr {100*[dict get $hrAcc used]}]] %"]
+	if {$clipped} {lappend lines "Clipped captures left out: $clipped"}
+	if {$useRef} {
+		set t [expr {[dict get $rP inverting] ? "inverting" : "not inverting"}]
+		if {$fft::hrPair(mode) ne "auto"} {
+			append t " (set)"
+		} elseif {[dict get $rP decided]} {
+			append t " (even harm.)"
+		} else {
+			#the input's even harmonics are too small to tell, so it makes little difference
+			append t "? (can't tell)"
+		}
+		lappend lines "Circuit: $t"
 	}
 	lappend lines "" $heading
 	set labels {}

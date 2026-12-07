@@ -384,7 +384,9 @@ proc ::wave::sendFrequency {freq} {
 	
 	#Calculate the phase integer
 	set freqOutput [expr {round($freq*$frequencyCalibration/$ddsResolution)}]
-	
+	#The word last sent (wave::setFreqCalibration keeps a power of two)
+	set ::wave::lastWord $freqOutput
+
 	if {($::deviceType=="mini")||($::deviceType=="sig")} {
 		set byte2 [expr {round(floor($freqOutput/pow(2,16)))}]
 		set freqOutput [expr {$freqOutput%round(pow(2,16))}]
@@ -1163,9 +1165,23 @@ proc wave::waveCal {} {
 	grid .waveCal.exit -row 2 -column 0 -sticky we
 }
 
+# The frequency calibration slider: the frequency shown stays and the word follows it, except for an
+# even-step word (a power of two, 2^7 to 2^16, as Precise Sine sets): that word stays, so every
+# generator table entry still lasts equally long, and the frequency shown follows the calibration
+# instead (wave::evenStepFrequency).  Sending the shown frequency with the new calibration made the
+# word 4096 into e.g. 4093, which adds spurs between the harmonics (a -52 dB spur at 3957).
 proc wave::setFreqCalibration {sliderValue} {
 	variable frequencyCalibration
-	
+
+	set word [expr {[info exists ::wave::lastWord] ? $::wave::lastWord : 0}]
+	for {set k 7} {$k <= 16} {incr k} {
+		if {$word == (1 << $k)} {
+			set f [format %.1f [wave::evenStepFrequency $k]]
+			set ::wave::waveFrequency $f
+			set ::wave::frequencyDisplay "$f Hz"
+			break
+		}
+	}
 	wave::sendFrequency  $wave::waveFrequency
 }
 

@@ -291,6 +291,7 @@ proc distgui::start {} {
 	}
 	set running 1
 	distgui::clear
+	set distgui::dropCaptures 0
 	set distgui::hwKey ""
 	set distgui::restartNote ""
 	set distgui::settingsKey [distgui::currentSettings]
@@ -306,9 +307,11 @@ proc distgui::stop {} {
 	distgui::buttons
 }
 
+# Empties the average.  The captures still to leave out after a change of timebase or range
+# (dropCaptures) stay to be left out: a window setting changed right after such a change cleared
+# them, and the second capture taken with the old range got into the new average.
 proc distgui::clear {} {
 	variable key ""
-	variable dropCaptures 0
 	variable skipped 0
 	variable clipped 0
 	variable lastError ""
@@ -372,8 +375,14 @@ proc distgui::volts {samples snap} {
 }
 
 proc distgui::isClipped {samples snap} {
-	set mid [lindex $snap 0]
-	expr {[tcl::mathfunc::min {*}$samples] <= 1 || [tcl::mathfunc::max {*}$samples] >= 2*$mid}
+	dist::clippedCodes $samples [lindex $snap 0]
+}
+
+# At least 4 A/D steps high (dist::checkSize; the FFT panel has the same rule)
+proc distgui::checkSize {m snap} {
+	if {[catch {dist::checkSize $m [lindex $snap 1]} msg]} {
+		error "$msg: choose a smaller V/div"
+	}
 }
 
 proc distgui::countText {} {
@@ -463,10 +472,12 @@ proc distgui::analyseOne {} {
 			set pair [dist::analysePair [distgui::volts $rawR $snapR] $vM]
 			lassign $pair mR mM
 			set wNow [dict get $mR w]
+			distgui::checkSize $mR $snapR
 		} else {
 			set mM [dist::analyse $vM]
 			set wNow [dict get $mM w]
 		}
+		distgui::checkSize $mM $snapM
 	} msg]
 	if {$err} {
 		incr distgui::skipped
@@ -492,16 +503,9 @@ proc distgui::analyseOne {} {
 		}
 	}
 	if {$distgui::reference} {
-		if {$dist::accPair(n) == 0} {
-			#Inverting or not: fixed for the whole average.  Auto: the output's fundamental more
-			#than 90 degrees from the input's (B's fundamental phase relative to A's)
-			switch $distgui::polarity {
-				inverting {set distgui::inverting 1}
-				normal {set distgui::inverting 0}
-				default {set distgui::inverting [expr {[lindex [dict get $mM a] 0 0] < 0}]}
-			}
-		}
-		dist::addPair $pair [expr {$distgui::inverting ? "invert" : ""}]
+		#Auto: both models are kept and dist::resultsPair takes the one the even harmonics fit
+		#(more than 90 degrees from the input used to count as inverting, wrong for a delay)
+		dist::addPair $pair [dict get {auto auto normal normal inverting invert} $distgui::polarity]
 	}
 	dist::add $mM
 	set distgui::bandUsed [dict get $mM band]
@@ -547,8 +551,9 @@ proc distgui::advice {w fs} {
 	set distgui::adviceText [join $t "\n"]
 }
 
+#A ratio of 0 (nothing measured at all) shows as "<-200", not "-inf", also in the CSV file
 proc distgui::db {ratio} {
-	if {$ratio <= 0} {return "-inf"}
+	if {$ratio <= 1e-10} {return "<-200"}
 	format %.1f [expr {20*log10($ratio)}]
 }
 proc distgui::pct {ratio} {
@@ -579,9 +584,10 @@ proc distgui::show {} {
 		set rp [dist::resultsPair]
 		lassign [dict get $rp gain] gr gi
 		set g [expr {hypot($gr,$gi)}]
-		set distgui::gainText [format "Circuit gain: %.4f (%.2f dB), phase %.1f deg, %s" $g	\
+		set distgui::inverting [dict get $rp inverting]
+		set distgui::gainText [format "Circuit gain: %.4f (%.2f dB), phase %.1f deg\nCircuit: %s" $g	\
 			[expr {$g > 0 ? 20*log10($g) : -999}] [expr {atan2($gi,$gr)*180/$pi}]	\
-			[expr {$distgui::inverting ? "inverting" : "not inverting"}]]
+			[distgui::polarityText $rp]]
 		set distgui::deviceText "Circuit's own THD: [distgui::thdReadout $rp]"
 		#Rows {k level noise output input found}
 		set rows [lmap out [dict get $r h] dev [dict get $rp h] src [dict get $rp source] {
@@ -602,23 +608,47 @@ proc distgui::show {} {
 	distgui::drawResidual [dict get $r residual] [dict get $r amp1]
 }
 
+# Inverting or not (dist::resultsPair), and how it was decided.  The fundamental alone can't tell an
+# inverting circuit from one that shifts the phase by more than 90 degrees; the even harmonics of
+# the input can (the FFT panel says the same, fft::updateHighRes).
+proc distgui::polarityText {rp} {
+	set t [expr {[dict get $rp inverting] ? "inverting" : "not inverting"}]
+	#(as the average was taken, whatever the window shows now)
+	if {$dist::accPair(mode) ne "auto"} {return "$t (set)"}
+	if {[dict get $rp decided]} {return "$t (auto, from the even harmonics)"}
+	return "$t? (auto: the input's even harmonics are too\n  small to tell; it makes little difference)"
+}
+
 # THD from dist::results or dist::resultsPair: from the harmonics found, or, when none stands out
 # of the noise of the average, the most it can be ("<")
 proc distgui::thdReadout {r} {
 	set thd [dict get $r thd]
 	set limit [dict get $r thdLimit]
-	if {[dict get $r found] == 0 && $limit > 0} {
-		return "< [distgui::pct $limit] % (< [distgui::db $limit] dB): no harmonic above the noise"
+	if {[dict get $r found] == 0} {
+		if {$limit > 1e-10} {
+			return "< [distgui::pct $limit] % (< [distgui::db $limit] dB): no harmonic above the noise"
+		}
+		#(no noise left at all: only possible with identical captures)
+		return "0 %: no harmonic measured"
 	}
 	return "[distgui::pct $thd] % ([distgui::db $thd] dB)"
 }
 
 # THD in dB for the CSV file: "<-95.3" when no harmonic stands out of the noise
 proc distgui::thdDb {r} {
-	if {[dict get $r found] == 0 && [dict get $r thdLimit] > 0} {
+	if {[dict get $r found] == 0 && [dict get $r thdLimit] > 1e-10} {
 		return "<[distgui::db [dict get $r thdLimit]]"
 	}
 	distgui::db [dict get $r thd]
+}
+
+# What the table and the bars show for a harmonic (row {k level noise ...}, see distgui::show): the
+# averaged level when it stands out of the noise; otherwise, like the FFT panel, the most it can be
+# (dist::limitDb), marked "<"
+proc distgui::shownLevel {row} {
+	lassign $row k lev noise
+	if {[distgui::resolved [lindex $row end]] || ![distgui::noiseKnown $noise]} {return $lev}
+	dist::limitDb $noise $dist::acc(n)
 }
 
 # Does a harmonic count (row's last field, dist::results' found): it stands out of the noise of
@@ -645,17 +675,17 @@ proc distgui::table {rows pair} {
 		foreach row $rows {
 			lassign $row k lev noise out src found
 			set mark [expr {[distgui::resolved $found] ? " " : "<"}]
-			$t insert end [format "H%-2d %s%6.1f  %6s   %6.1f  %6.1f\n" $k $mark $lev [distgui::noiseCell $noise] $out $src]
+			$t insert end [format "H%-2d %s%6.1f  %6s   %6.1f  %6.1f\n" $k $mark [distgui::shownLevel $row] [distgui::noiseCell $noise] $out $src]
 		}
 	} else {
 		$t insert end "     Level    noise  power avg\n"
 		foreach row $rows {
 			lassign $row k lev noise pw found
 			set mark [expr {[distgui::resolved $found] ? " " : "<"}]
-			$t insert end [format "H%-2d %s%6.1f   %6s   %6.1f\n" $k $mark $lev [distgui::noiseCell $noise] $pw]
+			$t insert end [format "H%-2d %s%6.1f   %6s   %6.1f\n" $k $mark [distgui::shownLevel $row] [distgui::noiseCell $noise] $pw]
 		}
 	}
-	$t insert end "\n< : not above the noise of the average\n    (noise alone passes 1 in 1000);\n    left out of THD"
+	$t insert end "\n<x : not above the noise of the average,\n     so at most x (noise alone passes\n     1 in 1000); left out of THD"
 	$t configure -state disabled
 }
 
@@ -669,7 +699,7 @@ proc distgui::drawBars {rows {pair 0}} {
 	set x0 46; set x1 [expr {$W-8}]; set y0 10; set y1 [expr {$H-24}]
 	set top -20.0
 	foreach row $rows {
-		set lev [lindex $row 1]
+		set lev [distgui::shownLevel $row]
 		if {$lev > $top} {set top [expr {min(0.0, 20*ceil($lev/20.0))}]}
 	}
 	#The 11-bit A/D gets the noise of the average to about -96 dB after 64 captures and -108 dB
@@ -701,6 +731,7 @@ proc distgui::drawBars {rows {pair 0}} {
 	foreach row $rows {
 		lassign $row k lev noise out
 		set found [lindex $row end]
+		set lev [distgui::shownLevel $row]
 		set xc [expr {$x0 + ($i+0.5)*$slot}]
 		set yl [{*}$ypos $lev $top $bottom $y0 $y1]
 		set yn [{*}$ypos $noise $top $bottom $y0 $y1]
@@ -712,7 +743,7 @@ proc distgui::drawBars {rows {pair 0}} {
 		if {[distgui::resolved $found]} {
 			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #2f6fb0 -outline #2f6fb0
 		} else {
-			#not above the noise of the average (dist::margin): pale, the level is an upper bound
+			#not above the noise of the average (dist::margin): pale, up to the most it can be
 			$c create rectangle [expr {$xc-$bw/2}] $yl [expr {$xc+$bw/2}] $y1 -fill #cfdff0 -outline #9ab8d8
 		}
 		#noise of the average (not known from one capture)
@@ -724,7 +755,7 @@ proc distgui::drawBars {rows {pair 0}} {
 		}
 		incr i
 	}
-	set legend [list "blue: measured" #2f6fb0 "pale: within noise" #7fa3c8 "red: noise of the average" #d04040]
+	set legend [list "blue: measured" #2f6fb0 "pale: within noise, at most this" #7fa3c8 "red: noise of the average" #d04040]
 	if {$pair} {lappend legend "grey: output incl. input" #808080}
 	set y [expr {$y0+4}]
 	foreach {text colour} $legend {
@@ -806,6 +837,7 @@ proc distgui::export {} {
 			set rp [dist::resultsPair]
 			lassign [dict get $rp gain] gr gi
 			lappend lines "Circuit gain,[format %.6g [expr {hypot($gr,$gi)}]],phase (deg),[format %.2f [expr {atan2($gi,$gr)*180/acos(-1)}]]"
+			lappend lines "Circuit,\"[regsub -all {\s+} [distgui::polarityText $rp] { }]\""
 			lappend lines "Circuit THD (dB),[distgui::thdDb $rp]"
 			lappend lines ""
 			lappend lines "Harmonic,Circuit (dB),Noise (dB),Output (dB),Input (dB),Above noise"

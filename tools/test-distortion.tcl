@@ -9,8 +9,9 @@
 #codes, a random start phase per capture and a frequency that drifts by up to 0.02% between
 #captures (the generator and the scope run on separate clocks).  Checks: the Goertzel sum against a
 #direct sum, single-capture accuracy without noise, recovery of known harmonics from -40 to -95 dB
-#by averaging 200 noisy captures, THD and THD+N, the residual's shape, and the two-channel
-#subtraction of a source's own harmonics (plain and inverting device).  Exits 0 when all pass.
+#by averaging 200 noisy captures, THD and THD+N, the residual's shape, the frequency of a small
+#noisy signal, and the two-channel subtraction of a source's own harmonics (plain and inverting
+#device, and Auto polarity past 90 degrees).  Exits 0 when all pass.
 
 set appDir [file dirname [file dirname [file normalize [info script]]]]
 source [file join $appDir distortion.tcl]
@@ -196,7 +197,7 @@ set sig2 [expr {0.75**2+1/12.0}]
 set rms1sq [expr {760.0**2/2}]
 foreach {band label expect} [list "" "no band" [expr {sqrt($thdTrue**2 + $sig2/$rms1sq + pow(10,-4.5))}] \
 		[expr {2*$::pi*20000.0/52054.0}] "20 kHz band" \
-		[expr {sqrt($thdTrue**2 + $sig2*(20000.0-4*52054.0/1024)/26027.0/$rms1sq)}]] {
+		[expr {sqrt($thdTrue**2 + $sig2*20000.0/26027.0/$rms1sq)}]] {
 	set dist::band $band
 	dist::reset
 	for {set i 0} {$i < 40} {incr i} {
@@ -207,6 +208,21 @@ foreach {band label expect} [list "" "no band" [expr {sqrt($thdTrue**2 + $sig2/$
 	check "THD+N, $label, with an aliased image" [expr {abs([dist::db [dict get $r thdn]] - [dist::db $expect]) < 0.3}] \
 		[format "%.2f dB (expected %.2f; THD %.2f)" [dist::db [dict get $r thdn]] [dist::db $expect] [dist::db [dict get $r thd]]]
 }
+#Hum below 4 bins (100 Hz, -50 dBc) counts in the band as it does without one (bins 0-3 were left
+#out of the band: -64 dB with it, -50 without).  Two periods of hum read about 1 dB apart through the
+#window and without it, depending on their phase.
+proc withHum {x} {
+	set wh [expr {2*$::pi*100.0/52054.0}]
+	set n 0
+	lmap v $x {set r [expr {$v + 760.0*pow(10,-50/20.0)*cos($wh*$n + 0.7)}]; incr n; set r}
+}
+set x [withHum [synth]]
+set dist::band ""
+set t0 [dict get [dist::analyse $x] thdn]
+set dist::band [expr {2*$::pi*20000.0/52054.0}]
+set t1 [dict get [dist::analyse $x] thdn]
+check "hum below 4 bins counts in the THD+N band" [expr {abs([dist::db $t1]-[dist::db $t0]) < 1.5}] \
+	[format "%.2f dB in the band, %.2f dB without (hum -50 dBc)" [dist::db $t1] [dist::db $t0]]
 #A band that would leave out the second harmonic is not used
 set dist::band [expr {2*$::pi*1500.0/52054.0}]
 set m [dist::analyse [synth harm {{2 -60 0.5}}]]
@@ -224,6 +240,21 @@ check "3.2 periods is an error" [catch {dist::analyse [synth f [expr {3.2*52054/
 check "4.5 periods is measured" [expr {![catch {dist::analyse [synth f [expr {4.5*52054/1024}] harm {{2 -60 0}}]} m]}]
 #H10 0.2 bin below half the sample rate: its mirror image is in the window's main lobe, so it is
 #left out instead of being measured 19 dB low and spoiling the noise
+#A small signal in a lot of noise: 8 codes amplitude, noise 2.5 codes rms (the level crossings,
+#used before, counted noise crossings and got a wrong frequency or none)
+set bad 0; set errs {}; set worstF 0.0
+for {set i 0} {$i < 20} {incr i} {
+	set x [synth A1 8.0 theta [expr {2*$::pi*rand()}] noise 2.5 round 1]
+	if {[catch {dist::analyse $x} m]} {incr bad; lappend errs $m; continue}
+	set fHz [expr {[dict get $m w]*52054.0/(2*$::pi)}]
+	set fErr [expr {abs($fHz-901.3)}]
+	if {$fErr > $worstF} {set worstF $fErr}
+	#a tenth of a bin (5 Hz); the noise itself scatters a single capture by about 0.5 Hz
+	if {$fErr > 5} {incr bad; lappend errs [format %.1f $fHz]}
+}
+#(the old level-crossing count: all 20 wrong, by up to 1900 Hz)
+check "small noisy signal: frequency found in every capture" [expr {$bad == 0}] \
+	[format "%d of 20 wrong %s; largest error %.2f Hz" $bad [lrange $errs 0 2] $worstF]
 set f [expr {52054.0*(0.5 - 0.2/1024)/10}]
 set dist::K 10
 set m [dist::analyse [synth f $f harm {{3 -60 0.3} {10 -70 0.0}}]]
@@ -260,6 +291,39 @@ foreach {label gain gains} {"non-inverting, gain 0.8" 0.8 "" "inverting, gain -0
 		check "$label: source H$k cancelled" [expr {$lev < -95 || $lev < $noise + 6}] [format "%.1f dB (noise %.1f, source %.1f)" $lev $noise [lindex [dict get $r source] [expr {$k-2}] 1]]
 	}
 }
+
+#Auto polarity, from the even harmonics: a non-inverting circuit with a 120 degree lag (a delay of 19.3
+#samples) and an inverting one with a 120 degree lag (60 degrees from the input).  The fundamental
+#alone takes the first for inverting and the second for not (the old rule: more than 90 degrees).
+foreach {label gain tau inv} {"not inverting, 120 deg lag" 0.8 19.25 0 "inverting, 120 deg lag" -0.8 19.25 1} {
+	dist::resetPair
+	for {set i 0} {$i < 100} {incr i} {
+		set th [expr {2*$::pi*rand()}]
+		set xA [synth harm $src theta $th noise 0.75 round 1]
+		set xB [synth harm $src theta $th tau $tau gain $gain extra $dut noise 0.75 round 1 A1 700.0]
+		dist::addPair [dist::analysePair $xA $xB 0] auto
+	}
+	set r [dist::resultsPair]
+	set h [dict get $r h]
+	set ph [expr {atan2([lindex [dict get $r gain] 1], [lindex [dict get $r gain] 0])*180/$::pi}]
+	check "auto, $label: polarity found" [expr {[dict get $r inverting] == $inv && [dict get $r decided]}] \
+		[format "phase %.0f deg, %s" $ph [expr {[dict get $r inverting] ? "inverting" : "not inverting"}]]
+	check "auto, $label: device H2, source H4 cancelled" \
+		[expr {abs([lindex $h 0 1]+70) < 0.7 && ([lindex $h 2 1] < -95 || [lindex $h 2 1] < [lindex $h 2 2] + 6)}] \
+		[format "H2 %.2f dB (true -70), H4 %.1f dB" [lindex $h 0 1] [lindex $h 2 1]]
+}
+#An input without even harmonics can't tell, and it makes no difference
+dist::resetPair
+for {set i 0} {$i < 50} {incr i} {
+	set th [expr {2*$::pi*rand()}]
+	set xA [synth harm {{3 -55 1.2}} theta $th noise 0.75 round 1]
+	set xB [synth harm {{3 -55 1.2}} theta $th tau 19.25 gain 0.8 extra $dut noise 0.75 round 1 A1 700.0]
+	dist::addPair [dist::analysePair $xA $xB 0] auto
+}
+set r [dist::resultsPair]
+check "auto without even harmonics in the input: undecided, H2 right" \
+	[expr {![dict get $r decided] && abs([lindex [dict get $r h] 0 1]+70) < 1}] \
+	[format "H2 %.2f dB" [lindex [dict get $r h] 0 1]]
 
 puts [format "\n%d checks, %d failed" $::checks $::fails]
 exit [expr {$::fails ? 1 : 0}]
