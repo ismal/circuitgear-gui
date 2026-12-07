@@ -130,6 +130,8 @@ proc average::averageChannel {ch plot enabled} {
 	#of a sample off the grid, and averaging straight-line resampling over that fraction is a
 	#triangle filter.  At 1 MS/s the averaged trace was 3% too small at 100 kHz, 12.5% at 200 kHz and
 	#27% at 300 kHz.  The fraction is the same for every grid point of a frame: one row of weights.
+	#8 samples on each side (drawing uses 16): within 0.5% up to 0.35 of the sample rate and 1.1%
+	#at 0.4 (the input is 7.7 dB down at 400 kHz anyway), at half the time.
 	set raw 0
 	lassign $display::frameSamples interp sx0 sdx screenA screenB boxA boxB
 	if {($interp eq "0") && (abs($sdx-$dx) < $eps)} {
@@ -147,8 +149,8 @@ proc average::averageChannel {ch plot enabled} {
 		set t0 [expr {($x0-$sx0)/$sdx}]
 		set f [expr {$t0-floor($t0)}]
 		set n0 [expr {int(round($t0-$f))}]
-		set weights [interpolation::weights $f]
-		set taps $interpolation::taps
+		set taps 8
+		set weights [interpolation::weights $f $taps]
 		set len [llength $values]
 	}
 	set j 0

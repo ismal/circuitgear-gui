@@ -466,6 +466,9 @@ proc scope::unstickStep2 {answered} {
 	after cancel $scope::unstickId
 	if {$scope::unstickPhase != 1} {return}
 	set scope::unstickPhase 0
+	#Only in the oscilloscope with normal sampling: in strip chart / scan mode a 'c' would stop the
+	#device's strip sampler, and the network analyzer sets up its own captures and trigger
+	if {($timebase::timebaseMode ne "normal") || ($::opMode ne "CircuitGear")} {return}
 	#A request that was never answered is replaced by this one: it gets only one reply
 	if {$answered} {incr scope::pendingCaptures}
 	set scope::lastRequest [clock milliseconds]
@@ -544,7 +547,11 @@ proc scope::startStripChart {} {
 	variable nextWriteToDisk
 	variable writeToDiskThreshold
 	variable samplesOnDisk
-	
+
+	#No more normal capture requests: a 'c' (the next capture, a lost-reply request or a stuck-
+	#trigger recovery still scheduled) would stop the strip sampler
+	scope::cancelCaptureRequests
+
 	#Figure out if we are in scan mode or strip chart mode
 	if {$timebase::stripChartMode == "scan"} {
 		#Scan mode - send the correct prescaler setting to the hardware for this timebase

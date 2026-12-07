@@ -49,9 +49,10 @@ set pi [expr {acos(-1.0)}]
 
 # interpolation::weight
 #
-# Lanczos-windowed sin(x)/x weight of a sample at distance x (in samples) from the point
-proc interpolation::weight {x} {
-	variable taps
+# Lanczos-windowed sin(x)/x weight of a sample at distance x (in samples) from the point, for a
+# kernel of taps samples on each side (default interpolation::taps)
+proc interpolation::weight {x {taps ""}} {
+	if {$taps eq ""} {set taps $interpolation::taps}
 	if {abs($x) < 1e-12} {return 1.0}
 	if {abs($x) >= $taps} {return 0.0}
 	set px [expr {$::pi*$x}]
@@ -61,12 +62,13 @@ proc interpolation::weight {x} {
 # interpolation::weights
 #
 # The 2*taps weights for a point at fraction f (0 <= f < 1) after a sample, scaled to add up to 1
-proc interpolation::weights {f} {
-	variable taps
+# (taps: default interpolation::taps)
+proc interpolation::weights {f {taps ""}} {
+	if {$taps eq ""} {set taps $interpolation::taps}
 	set row {}
 	set sum 0.0
 	for {set k [expr {1-$taps}]} {$k <= $taps} {incr k} {
-		set w [interpolation::weight [expr {$f-$k}]]
+		set w [interpolation::weight [expr {$f-$k}] $taps]
 		lappend row $w
 		set sum [expr {$sum+$w}]
 	}
@@ -89,11 +91,12 @@ proc interpolation::kernel {L} {
 # interpolation::valueAt
 #
 # Interpolated value of the list values at sample position t (fractional).  Samples beyond the ends
-# of the list are taken equal to the first or last one.
+# of the list are taken equal to the first or last one.  row: the weights for t's fraction, if
+# already known (their number sets the kernel length)
 proc interpolation::valueAt {values t {row ""}} {
-	variable taps
 	set n [expr {int(floor($t))}]
 	if {$row eq ""} {set row [interpolation::weights [expr {$t-$n}]]}
+	set taps [expr {[llength $row]/2}]
 	set last [expr {[llength $values]-1}]
 	set y 0.0
 	set i [expr {$n-$taps+1}]

@@ -195,9 +195,17 @@ proc math::updateMath {} {
 		set tFrom [expr {max(0.0, ($display::xAxisStart-$x0)/$dx)}]
 		set tTo [expr {min([llength $voltageA]-1.0, ($display::xAxisEnd-$x0)/$dx)}]
 		if {$tTo > $tFrom} {
-			set L [expr {min(16, int(ceil($dx/2.0)))}]
-			lassign [interpolation::points [list $voltageA $voltageB] $tFrom $tTo $L] ts values
-			lassign $values valuesA valuesB
+			if {[llength $display::interpCache]} {
+				#The points display::plotData just computed for traces A and B (same capture, same
+				#positions), in input volts: no need to interpolate again
+				lassign $display::interpCache ts screenA screenB gndA gndB
+				set valuesA [lmap v $screenA {expr {$v-$gndA}}]
+				set valuesB [lmap v $screenB {expr {$v-$gndB}}]
+			} else {
+				set L [expr {min(16, int(ceil($dx/2.0)))}]
+				lassign [interpolation::points [list $voltageA $voltageB] $tFrom $tTo $L] ts values
+				lassign $values valuesA valuesB
+			}
 			foreach t $ts vA $valuesA vB $valuesB {
 				switch $math::mathMode {
 					"add" {set voltage [expr {$vA + $vB}]}

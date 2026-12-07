@@ -349,6 +349,11 @@ proc net::toggleOpMode {} {
 		#threw away settings changed since (without a sweep) and settings from File > Load Settings;
 		#the current values are still written to bode.cfg on every START.
 		net::loadSweepSettingsOnce
+		#Not above what this device can measure (bode.cfg read, or settings loaded, before connecting)
+		if {[string is double -strict $net::endFrequency] && ($net::endFrequency > [net::maxEndFrequency])} {
+			set net::endFrequency [net::maxEndFrequency]
+			set net::endValuePow [expr {log10($net::endFrequency)}]
+		}
 
 		net::buildNetalyzer
 		net::buildRefButtons
@@ -4857,8 +4862,10 @@ proc net::readSweepParameterSettings {} {
 			set net::startValuePow [expr {log10($net::startFrequency)}]
 		}
 		if {([gets $fileId line] >= 0) && [string is double -strict $line] && ($line > 0)} {
-			#Not above what the device can measure (net::maxEndFrequency)
-			if {$line > [net::maxEndFrequency]} {
+			#Not above what the device can measure (net::maxEndFrequency).  Not before a device is
+			#connected (Save/Load Settings read this file too): the 200 kHz default limit then lowered
+			#a stored 450 kHz for good.  Entering the analyzer applies the limit (net::toggleOpMode).
+			if {($::deviceType ne "unknown") && ($line > [net::maxEndFrequency])} {
 				set line [net::maxEndFrequency]
 			}
 			set net::endFrequency $line

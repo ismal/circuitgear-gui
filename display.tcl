@@ -81,6 +81,9 @@ set displayPath .
 set lastTriggerSample 0
 #The latest frame's samples, for Digital Average (set by plotData)
 set frameSamples {1}
+#The latest frame's Sin(x)/x points {positions valuesA valuesB gndA gndB}, for the math trace; empty
+#when the frame wasn't interpolated (set by plotData)
+set interpCache {}
 
 #Grid Parameters
 set axisColor black
@@ -564,6 +567,9 @@ proc display::triggerCrossing {dataA dataB center} {
 
 proc display::plotData {} {
 
+	#Filled again below if this frame is interpolated
+	set display::interpCache {}
+
 	#Get the current scope data
 	set dataA [lindex $scope::scopeData 0]
 	set dataB [lindex $scope::scopeData 1]
@@ -626,6 +632,9 @@ proc display::plotData {} {
 			set L [expr {min(16, int(ceil($dxSample/2.0)))}]
 			lassign [interpolation::points [list $screenA $screenB] $tFrom $tTo $L] ts values
 			lassign $values valuesA valuesB
+			#For the math trace (math::updateMath), which needs the same points: screen voltage =
+			#input voltage + ground marker voltage, and the weights add up to 1
+			set display::interpCache [list $ts $valuesA $valuesB $cursor::chAGndVoltage $cursor::chBGndVoltage]
 			foreach t $ts vA $valuesA vB $valuesB {
 				set x [expr {$xTrigger+($t-$triggerSample)*$dxSample}]
 				lappend plotDataA $x [expr {$displayHeight/2.0+$display::yAxisStart-$displayHeight*($vA/$boxA)}]

@@ -175,8 +175,10 @@ proc ::usbSerial::processResponse {} {
 
 	#A capture (D + 4097 bytes) arrives in pieces over a few ms.  On Windows the program is only
 	#woken on the 15.6 ms timer ticks, so the rest of it used to wait for the next tick: two ticks
-	#per capture.  Once a capture is coming, read the rest at once (at most 20 ms: the USB chip's
-	#latency timer, 16 ms by default, can hold back its last bytes).
+	#per capture.  Once a capture is coming, read the rest at once: at most 20 ms, and only while
+	#bytes keep coming (none for 2 ms: stop).  The USB chip's latency timer (16 ms by default, 1 ms
+	#recommended) holds back the last bytes of a capture; waiting for them here only kept the
+	#program busy, the port's file event delivers them just as soon.
 	if {[llength $::usbSerial::receivedData]} {
 		set first [lindex $::usbSerial::receivedData 0]
 	} elseif {![binary scan $incomingData cu first]} {
@@ -184,11 +186,19 @@ proc ::usbSerial::processResponse {} {
 	}
 	if {$first eq "68"} {
 		set missing [expr {4098 - [llength $::usbSerial::receivedData] - [string length $incomingData]}]
-		set until [expr {[clock milliseconds] + 20}]
-		while {($missing > 0) && ([clock milliseconds] < $until)} {
+		set now [clock milliseconds]
+		set until [expr {$now + 20}]
+		set lastBytes $now
+		while {($missing > 0) && ($now < $until)} {
 			set more [read $::portHandle $missing]
-			append incomingData $more
-			incr missing -[string length $more]
+			set now [clock milliseconds]
+			if {[string length $more]} {
+				append incomingData $more
+				incr missing -[string length $more]
+				set lastBytes $now
+			} elseif {$now - $lastBytes > 2} {
+				break
+			}
 		}
 	}
 

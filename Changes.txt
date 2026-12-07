@@ -50,8 +50,9 @@ Oscilloscope
 -Digital Average averages on a fixed time grid, so it no longer restarts at fast timebases.  Each
  capture is moved onto the grid with the sin(x)/x kernel (straight lines made the averaged trace
  12.5% too small at a fifth of the sample rate and 27% at 0.3); tested at 1 MS/s, 100-300 kHz: the
- averaged trace is within 1% of a single one.  Averaging 16 costs some refresh rate: 56 -> 44
- captures/s at 20 us/div, 49 -> 33 at 50 us/div
+ averaged trace is within 0.4% of a single one.  The kernel is 8 samples on each side (the display
+ uses 16; within 0.5% up to 0.35 of the sample rate) at half the cost.  Averaging 16 costs some
+ refresh rate: 56 -> 44 captures/s at 20 us/div, 49 -> 36 at 50 us/div
 -With External trigger the traces are not moved to a crossing of the trigger level (that is the
  trigger source channel, not the external trigger input)
 -Triggered traces are aligned on the exact level crossing, to a fraction of a sample, so they no longer jitter sideways
@@ -69,10 +70,16 @@ Oscilloscope
  them, when the samples are more than 2 pixels apart.  A 300 kHz sine at 1 MS/s: 20% off a sine
  without, 1.8% with.  It replaces the old experimental cubic interpolation, which was hidden.
  The setting is kept for the next start (view.cfg).  The math trace (Tools -> Math Toolbox) is
- interpolated too; A and B are interpolated before they are combined, which Multiply needs
+ interpolated too; A and B are interpolated before they are combined, which Multiply needs.  It
+ reuses the points just computed for traces A and B (0.8 instead of 3.6 ms per capture)
 -With straight lines between the samples, the first piece of each trace at the left edge was
  extrapolated from two samples off the screen, so at the fast timebases it started at a wrong value
 -The CGM-101's stuck trigger (after Manual Trigger, or a rate change left idle) is detected and undone without unplugging; the stale capture it sends is not shown
+-Switching to scan or strip chart mode cancels capture requests still scheduled (the next capture, a
+ lost-reply request or the second step of a stuck-trigger recovery): a capture request stops the
+ device's strip sampler
+-Reading a capture reply waits for its last bytes only while they keep coming (it could keep the
+ program busy for up to 20 ms when the USB chip's latency timer held them back)
 
 Above 200 kHz (CGM-101)
 -The network analyzer sweeps up to 450 kHz (was 200 kHz); points up to 200 kHz are measured exactly as before
@@ -114,6 +121,9 @@ Network analyzer
 -Sweep fixes: capture timing, measured frequency checks, short captures at low frequencies marked as questionable
 -Over range on the 25 V scale lowers the generator amplitude instead of retrying
 -bode.cfg values are checked; Load Settings sweep values are kept when the analyzer is first opened
+-A bode.cfg end frequency above 200 kHz is no longer cut to 200 kHz when the file is read before the
+ device is identified (Save/Load Settings); the device's limit (450 kHz for the CGM-101) is applied
+ when the analyzer opens
 -Save Settings before the analyzer had been opened saved a maximum amplitude of 0 %, so after loading
  that file every sweep refused to start; it now saves the bode.cfg values, and a stored 0 % is ignored
 -Axis, gain range and -NdB input accept only valid numbers
