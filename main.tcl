@@ -121,8 +121,17 @@ namespace import ::usbSerial::*
 #
 # Displays the about dialog box with software version and firmware revision from the device.
 proc showAbout {} {
+	set firmware $usbSerial::firmwareIdent
+	#Patched CGM-101 firmware (usbSerial::queryFirmwarePatch in CGRMINI.tcl)
+	if {($::deviceType eq "mini") && [info exists usbSerial::patchQuery] && ($usbSerial::serialStatus eq "Connected")} {
+		if {$usbSerial::firmwarePatch ne ""} {
+			append firmware "\nFirmware patches: $usbSerial::firmwarePatch"
+		} else {
+			append firmware "\nFirmware patches: none reported"
+		}
+	}
 	tk_messageBox	\
-		-message "Syscomp Electronic Design Ltd.\nCircuitGear GUI Version $::softwareVersion\n$usbSerial::firmwareIdent\nwww.syscompdesign.com"	\
+		-message "Syscomp Electronic Design Ltd.\nCircuitGear GUI Version $::softwareVersion\n$firmware\nwww.syscompdesign.com"	\
 		-default ok	\
 		-icon info	\
 		-title "About"
@@ -150,7 +159,12 @@ proc initializeCGR {} {
 	
 	#Turn off strip chart mode, in case it is enabled
 	sendCommand "X"
-	
+
+	#Which firmware patches the device has (CGRMINI.tcl): before any capture is requested
+	if {$::deviceType == "mini"} {
+		usbSerial::queryFirmwarePatch
+	}
+
 	#Read vertical scale calibration from the device
 	cal::readConfig
 	

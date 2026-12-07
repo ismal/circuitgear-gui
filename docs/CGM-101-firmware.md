@@ -133,6 +133,7 @@ Any other second letter gives `Error: Unknown command: <letter>`.
 | `e` | address | Reads one EEPROM byte. Reply: `e` + 1 byte. The GUI reads the calibration values this way. |
 | `E` | address value | **Writes** one EEPROM byte: changes the stored calibration. |
 | `*` | – | Firmware upgrade: replies with a short handshake, writes a request flag into the EEPROM and resets the chip into its bootloader. **Writes to the chip.** |
+| `g` | – | Only in the patched files from `Device1-boffin1.hex` on (see "Patched firmware" below). Reply: one line, `gBOFFIN` + patch level + feature words + `\n`, e.g. `gBOFFIN 1 trigfix`. The original firmware and `Device1-trigfix.hex` answer `Error: Unknown command: g`. |
 
 **`E` and `*` change what is stored on the device.** Never send them while experimenting.
 
@@ -254,8 +255,9 @@ The route (a full decode of the image confirms it):
 The tested device's EEPROM holds `02965F` at 1021–1023, so it runs `Device1.hex` exactly.
 
 **Upgrade path, read from the code:**
-- `*` answers `B` `0x44 0x29 0x23`, waits for their sum `0x90`, and answers `b`.
-- It then writes `0xFF` to EEPROM 1021–1023 only, which invalidates the stored CRC, and resets the chip.
+- `*` answers `B` `0x44 0x29 0x23` `\r\n` and waits for a line (`0x2352`–`0x237A`); nothing else runs meanwhile.
+- If the line starts with their sum `0x90`, it answers `b`. Any other line gets `E` `0x90` `G` + its first byte + `\r\n`, and the firmware carries on as before: nothing written, no reset. `tools/enter-bootloader.tcl -test` uses this. Confirmed on the device: challenge `B 44 29 23`; an empty line got `E 90 G 0A 0D 0A`; afterwards `i` answered normally and EEPROM 1021–1023 still held `265C88`.
+- After `b` it writes `0xFF` to EEPROM 1021–1023 only, which invalidates the stored CRC, and resets the chip.
 - The GUI erases and writes the application section, reads it back to verify, and compares the device's CRC with the file's. Only then does it store the new CRC.
 - The bootloader is not in the file, and *probably* stays active while the CRC is invalid. The GUI then sees `*CGM101BOOT` and can program it without `*`.
 - A full EEPROM backup of the tested device is in `CGM101-EEPROM-backup-2026-12-06.txt`.
@@ -291,6 +293,33 @@ Without a correction the trace would jump sideways by half a period on most capt
 - Limit: a wrong-slope capture holds the right edge only about half a period after the trigger point. With less than about one period on the screen, it is past the end of the capture. 1 kHz at 20 or 50 µs/div with `H 5 5` left 25 of 40 traces on the wrong slope; with `H 25 25`, none.
 
 **Where the edge lands.** On a triggered capture the level crossing comes *after* the trigger point, by about 1–10 samples for the signals the GUI test used and by 20–30 samples for a slow edge (1 kHz sine at 250 kHz). A larger `H` moves it closer.
+
+## Patched firmware
+
+Changes to the firmware are made as patches to the original `Device1.hex`, not by rebuilding it (there is no source). Each patched file has a patch list next to it in `Firmware/Mini/`:
+
+| File | Patch list | Contents | CRC |
+|---|---|---|---|
+| `Device1.hex` | – | the original V1.2.1 | `02965F` |
+| `Device1-trigfix.hex` | `Device1-trigfix.patch` | stuck trigger fixed (20 bytes) | `265C88` |
+| `Device1-boffin1.hex` | `Device1-boffin1.patch` | trigfix + the `g` command (46 bytes) | `5CF81B` |
+
+All of them still answer `i` with `V1.2.1`. The GUI's version check compares that word (`firmware::checkFirmware`), so a different version would make the GUI offer the original file as an "upgrade". `g` tells them apart instead.
+
+**`g`.** Its jump table entry (`0x2AC`, which pointed to the "Unknown command" reply at `0x24B8`) points to `0x2598`: `ldi r24,0x9E` / `ldi r25,0x25` / `rjmp 0x1A5C`. That sends the text at `0x259E` with the same routine `i` uses. The reply is `gBOFFIN <level> <feature words>` + `\n`; level 1 has the feature word `trigfix`. Each later patch set raises the level and adds its words. The GUI asks at connect, right after `X` and before any capture (`usbSerial::queryFirmwarePatch` in `CGRMINI.tcl`), and shows the answer in Help → About. `usbSerial::firmwareHas trigfix` tells the rest of the GUI. On the original firmware the query costs one `Error: Unknown command: g` reply (25 ms at connect).
+
+**`tools/patch-firmware.tcl PATCHLIST`** builds a file from its patch list, offline. A patch list names the base file and its CRC, and each patch gives an address, the bytes expected there (or `free` for flash the base file doesn't use), the new bytes and a comment. It can include another list. The tool writes nothing unless all of these hold:
+- the base file's checksums and CRC are right;
+- its own writer reproduces the base file byte for byte;
+- every patch finds the bytes it expects;
+- no patches overlap, and code is word-aligned;
+- the written file, read back, differs from the base only in the patched bytes.
+
+It prints every patch disassembled (old and new), and the CRC. It does not replace an existing output file that differs, unless given `-force`. The tool rebuilds `Device1-trigfix.hex` identically from its patch list.
+
+**`tools/enter-bootloader.tcl`** puts the device into its bootloader by sending only `*` and the handshake answer: no capture, trigger or timebase commands. This is for a patched firmware that hangs on something the GUI sends at connect, which would keep Help → Firmware Upgrade out of reach. Afterwards `wish tools/flash-firmware.tcl [file]` connects to the bootloader and flashes the chosen file. If no challenge comes back, or with `-test`, it sends an empty line as a wrong answer, so the firmware carries on without writing anything. This only helps while the firmware still reads commands: a firmware that hangs before that (start-up code) needs a PDI programmer.
+
+**On the tested device** (2026-12-07): `tools/enter-bootloader.tcl` put it into its bootloader (challenge `B 44 29 23`, then `b`, then `*CGM101BOOT`), and `tools/flash-firmware.tcl` flashed `Device1-boffin1.hex`. Afterwards `i` answers `V1.2.1`, `g` answers `gBOFFIN 1 trigfix`, and EEPROM 1021–1023 holds `5CF81B`. In the GUI, connect, the full command walk, a network analyzer sweep and the capture rates (58 per second at 20 µs/div) are unchanged.
 
 ## Clock and bandwidth (measured)
 

@@ -1,0 +1,14 @@
+# Device1-trigfix.hex: V1.2.1 with the stuck trigger fixed (docs/CGM-101-firmware.md, "Known problems").
+# Build: tclsh tools/patch-firmware.tcl Firmware/Mini/Device1-trigfix.patch
+#
+# Nothing in the original firmware clears TCC0's overflow flag, so an overflow while its interrupt is
+# off (forced trigger at the fast rates) made the next 'c' send the old buffer at once, for good.
+# The fix clears the flag in 'c' just before switching the interrupt on.
+
+base Device1.hex 02965F
+
+code 0x0902 {83 E0 80 93 06 08} {0E 94 C5 12 00 00} \
+	"in 'c': ldi r24,3 / sts TCC0.INTCTRLA,r24 -> call the routine below / nop"
+
+code 0x258A free {81 E0 80 93 0C 08 83 E0 80 93 06 08 08 95} \
+	"clear TCC0.INTFLAGS (0x080C) overflow flag, then the two replaced instructions, ret"

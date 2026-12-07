@@ -2,7 +2,7 @@
 #
 #Flashes a chosen firmware file into a CGM-101 with the GUI's own upgrade code (firmware.tcl).
 #
-#  wish tools/flash-firmware.tcl                                  -> Firmware/Mini/Device1-trigfix.hex
+#  wish tools/flash-firmware.tcl                                  -> Firmware/Mini/Device1-boffin1.hex
 #  wish tools/flash-firmware.tcl Firmware/Mini/Device1.hex        -> back to the original firmware
 #
 #It starts the normal GUI, then opens the "Firmware Upgrade" dialog without the version check
@@ -12,7 +12,7 @@
 #(*CGM101BOOT) is offered the upgrade by the GUI itself at connect; that one uses this file too.
 
 set appDir [file dirname [file dirname [file normalize [info script]]]]
-set hexArg [expr {[llength $argv] ? [lindex $argv 0] : "Firmware/Mini/Device1-trigfix.hex"}]
+set hexArg [expr {[llength $argv] ? [lindex $argv 0] : "Firmware/Mini/Device1-boffin1.hex"}]
 set ::flashFile [file normalize [expr {[file pathtype $hexArg] eq "relative" ? [file join $appDir $hexArg] : $hexArg}]]
 if {![file exists $::flashFile]} {
 	tk_messageBox -icon error -title "Flash firmware" -message "File not found:\n$::flashFile"
@@ -35,6 +35,11 @@ proc firmware::openHexFile {hexFile} {
 proc flashOpenDialog {tries} {
 	if {[winfo exists .firmware]} {
 		catch {firmware::addLog "Will flash: $::flashFile"}
+		return
+	}
+	#In its bootloader (tools/enter-bootloader.tcl): the GUI asks itself whether to upgrade
+	if {[string match "*BOOT*" $usbSerial::firmwareIdent]} {
+		if {$tries > 0} {after 500 [list flashOpenDialog [expr {$tries-1}]]}
 		return
 	}
 	if {[info exists ::deviceType] && ($::deviceType eq "mini") && [string match "*Connected*" $usbSerial::serialStatus]} {

@@ -114,6 +114,50 @@ namespace eval timebase {
 	}
 }
 
+# Firmware patches
+#
+# Patched firmware files (Firmware/Mini/*.patch, built with tools/patch-firmware.tcl) still answer
+# 'i' with V1.2.1: the version check (firmware::checkFirmware) would otherwise offer the original
+# firmware as an upgrade.  From Device1-boffin1.hex on they answer 'g' with "gBOFFIN <level>
+# <features>"; the original firmware (and Device1-trigfix.hex) with "Error: Unknown command: g".
+# firmwarePatch: "" (original firmware, or no answer) or e.g. "BOFFIN 1 trigfix".
+namespace eval usbSerial {
+	variable firmwarePatch ""
+	#1 while the 'g' query waits for its answer (::usbSerial::processResponse)
+	variable patchQuery 0
+	variable patchReply ""
+}
+
+# usbSerial::queryFirmwarePatch
+#
+# Asks the device for its firmware patches ('g', see above), at connect (initializeCGR), while no
+# capture is requested yet
+proc usbSerial::queryFirmwarePatch {} {
+	set usbSerial::firmwarePatch ""
+	set usbSerial::patchReply ""
+	set usbSerial::patchQuery 1
+	sendCommand g
+	set timeoutId [after 500 {set usbSerial::patchReply timeout}]
+	vwait usbSerial::patchReply
+	after cancel $timeoutId
+	set usbSerial::patchQuery 0
+	if {[regexp {^gBOFFIN( \d+.*)$} $usbSerial::patchReply -> rest]} {
+		set usbSerial::firmwarePatch "BOFFIN[string trimright $rest]"
+		puts "Firmware patches: $usbSerial::firmwarePatch"
+	} elseif {$usbSerial::patchReply eq "timeout"} {
+		puts "Firmware patches: no answer to 'g'"
+	} else {
+		puts "Firmware patches: none (original firmware)"
+	}
+}
+
+# usbSerial::firmwareHas
+#
+# 1 when the device's firmware has the patch with this feature word (e.g. trigfix)
+proc usbSerial::firmwareHas {feature} {
+	expr {$feature in [lrange $usbSerial::firmwarePatch 2 end]}
+}
+
 # timebase::getSamplingRate
 #
 # The real sample rate of the current rate code.  Codes 6-C are timer TCD0 at 32 MHz, codes D-J
@@ -218,10 +262,32 @@ proc ::usbSerial::processResponse {} {
 		
 	#Get the total length of the message (number of bytes)
 	set responseLength [llength $usbSerial::receivedData]
-	
+
+	#While the firmware patch query waits (usbSerial::queryFirmwarePatch), its answer is a line of
+	#text: "gBOFFIN ..." from a patched firmware, "Error: Unknown command: g" from the original one
+	set messageType $usbSerial::responseType
+	if {$usbSerial::patchQuery && ($messageType in {g E})} {
+		set messageType patchReply
+	}
+
 	#Process the message based on it's message type
-	switch $usbSerial::responseType {
-		"D" {
+	switch $messageType {
+		"patchReply" {
+			set end [lsearch -exact $usbSerial::receivedData 10]
+			if {$end < 0} {
+				#The rest of the line is still coming (the watchdog doesn't run at connect; the
+				#query gives up after 500 ms)
+				return
+			}
+			set line [string trimright [binary format cu* [lrange $usbSerial::receivedData 0 [expr {$end-1}]]] \r]
+			set usbSerial::receivedData [lrange $usbSerial::receivedData [expr {$end+1}] end]
+			if {[string match "g*" $line] || ($line eq "Error: Unknown command: g")} {
+				set usbSerial::patchReply $line
+			} else {
+				#Some other error message: not the answer, keep waiting
+				puts "Device: $line"
+			}
+		} "D" {
 			#Data from scope capture
 			if {$responseLength >=4098} {
 				#Sort out data received from scope

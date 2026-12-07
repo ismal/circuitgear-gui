@@ -94,6 +94,19 @@ CGM-101 firmware (optional)
 -Firmware/Mini/Device1-trigfix.hex: V1.2.1 with the stuck trigger fixed (20 bytes changed); tested on one device
 -tools/flash-firmware.tcl flashes a chosen firmware file with the GUI's own upgrade code
  (Help -> Firmware Upgrade refuses a device that already reports V1.2.1)
+-Firmware/Mini/Device1-boffin1.hex: trigfix plus an identification command 'g' (answers
+ "gBOFFIN 1 trigfix"); all patched files still report V1.2.1, which the version check needs.
+ The GUI asks at connect and shows the patches in Help -> About ("none reported" for the
+ original firmware, which answers 'g' with an error).  Flashed on the tested device through
+ tools/enter-bootloader.tcl and tools/flash-firmware.tcl (now its default file); connect, the
+ command walk, network analyzer and capture rates tested on it
+-tools/patch-firmware.tcl builds a patched firmware file from Device1.hex and a patch list
+ (Firmware/Mini/*.patch).  It checks the base file's CRC and every byte it replaces, writes
+ nothing on any mismatch, and lists the changes disassembled.  It rebuilds Device1-trigfix.hex
+ byte for byte
+-tools/enter-bootloader.tcl puts the device into its bootloader with only the bootloader command
+ and its handshake, for a firmware that hangs on what the GUI sends at connect; -test does the
+ exchange with a wrong answer on purpose, so nothing is written
 
 Offset calibration
 -Auto-Calibrate can be cancelled, stops when no capture arrives, and restores the previous offsets when cancelled

@@ -1,0 +1,29 @@
+# Device1-boffin1.hex: V1.2.1 + the stuck-trigger fix + an identification command 'g'.
+# Build: tclsh tools/patch-firmware.tcl Firmware/Mini/Device1-boffin1.patch
+#
+# 'i' still answers "*Syscomp CircuitGear Mini V1.2.1" (the GUI's version check compares that), so
+# the GUI can't tell a patched firmware from the original by it.  'g' answers one line of text:
+#
+#     "g" "BOFFIN" <level> <feature words>, separated by spaces, then a newline
+#     here: "gBOFFIN 1 trigfix\n"
+#
+# Level 1: the stuck-trigger fix (feature word trigfix), and 'g' itself.  The original firmware
+# answers 'g' with "Error: Unknown command: g".  Every later patch set raises the level and adds its
+# feature words, so the GUI can check for a feature by its word.
+
+base Device1.hex 02965F
+include Device1-trigfix.patch
+
+# The command jump table at 0x232 has one word address per first character from '*' (0x2A) to
+# 's' (0x73); unused characters point to the "Unknown command" reply at 0x24B8 (word 0x125C).
+# 'g' (0x67) is entry 0x3D, at 0x232 + 2*0x3D = 0x2AC.
+data 0x02AC {5C 12} {CC 12} \
+	"jump table entry for 'g': 0x24B8 (Unknown command) -> 0x2598 (word address 0x12CC)"
+
+# Like 'i' (0x240C), which sends its fixed text with the routine at 0x1A5C (r25:r24 = flash byte
+# address of a 0-terminated string).  A tail jump: its ret goes back to the command loop.
+code 0x2598 free {8E E9 95 E2 5F CA} \
+	"'g': ldi r24,0x9E / ldi r25,0x25 / rjmp 0x1A5C: send the text at 0x259E"
+
+data 0x259E free [ascii "gBOFFIN 1 trigfix\n"] \
+	"the reply to 'g'"
