@@ -498,6 +498,9 @@ proc display::drawAxes {} {
 	$displayPath lower yAxisGrid
 	$displayPath lower xAxisGrid
 	$displayPath lower axis
+	#...but over the infinite-persistence image, which is opaque and must stay the lowest item
+	#(nothing happens when there is no such image)
+	$displayPath lower persistImage
 
 }
 
@@ -1700,22 +1703,26 @@ proc display::plotXY {} {
 	set dataA [lindex $scope::scopeData 0]
 	set dataB [lindex $scope::scopeData 1]
 	
+	#One scale for both axes: the plot area is 4:3 with 10 x 10 divisions, so a division is wider
+	#than high, and using each axis's own division would draw a circle (equal V/div) as an ellipse
+	#1.33 times wider than high.  X uses the vertical division size, centred, so channel A at
+	#+-5 divisions reaches 3/4 of the width.
+	set pxPerDiv [expr {($display::yAxisEnd-$display::yAxisStart)/10.0}]
+	set xc [expr {($display::xAxisStart+$display::xAxisEnd)/2.0}]
+	set yc [expr {($display::yAxisStart+$display::yAxisEnd)/2.0}]
+
 	#X-Data created from channel A
 	set xData {}
 	set boxA [vertical::getBoxSize A]
 	foreach actualVoltage [vertical::screenVoltages $dataA A] {
-		set numDiv [expr {$actualVoltage/$boxA}]
-		set screenx [expr {$display::xAxisStart+$numDiv*(($display::xAxisEnd-$display::xAxisStart)/10.0)+(($display::xAxisEnd-$display::xAxisStart)/2.0)}]
-		lappend xData $screenx
+		lappend xData [expr {$xc+$pxPerDiv*$actualVoltage/$boxA}]
 	}
-	
+
 	#Y-Data created from channel B
 	set yData {}
 	set boxB [vertical::getBoxSize B]
 	foreach actualVoltage [vertical::screenVoltages $dataB B] {
-		set numDiv [expr {$actualVoltage/$boxB}]
-		set screeny [expr {$display::yAxisStart+$numDiv*(($display::yAxisEnd-$display::yAxisStart)/-10.0)+(($display::yAxisEnd-$display::yAxisStart)/2.0)}]
-		lappend yData $screeny
+		lappend yData [expr {$yc-$pxPerDiv*$actualVoltage/$boxB}]
 	}
 	
 	#Build the X-Y trace data array

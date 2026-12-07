@@ -190,6 +190,20 @@ proc trigger::sendQuietArming {} {
 	#'U' and 'V' mean something else to other firmware (e.g. the SIG101's 'U')
 	if {($::deviceType ne "mini") || ![usbSerial::firmwareHas trigquiet]} {return}
 	sendCommand [expr {$trigger::quietArming ? "U" : "V"}]
+	#boffin4/5 read the switch once in the fast-rate capture setup but again when the trigger arms and
+	#fires, so a capture already waiting for its trigger would mix both ways: ticked, it never fires;
+	#unticked, it fires unarmed.  A new request replaces that capture and sets up again with the new
+	#setting.  Only at the fast rates (the slow ones read it once, when they arm), and only when a
+	#capture is waiting (a request sent since the last reply; scope::pendingCaptures is often too
+	#high), so a finished single shot stays on the screen.
+	if {($usbSerial::serialStatus eq "Connected") && !([info exists ::cgrInitializing] && $::cgrInitializing)
+			&& ($::opMode eq "CircuitGear") && ($timebase::timebaseMode eq "normal")
+			&& ($scope::unstickPhase == 0) && ($scope::lastRequest > 0)
+			&& ($scope::lastRequest >= $scope::lastCapture)
+			&& ([timebase::getPrescaler] in {0 1 2 3 4 5})} {
+		after cancel $scope::acquireId
+		scope::acquireWaveform
+	}
 }
 
 proc trigger::selectTriggerMode {} {
