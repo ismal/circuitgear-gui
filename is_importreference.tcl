@@ -119,6 +119,9 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 		set phaseData {}
 		set qualityData {}
 		set badLine ""
+		#A number with a decimal point anywhere in the file: it doesn't use decimal commas, so a
+		#comma inside quotes there is a thousands separator ("-1,080" for an unwrapped phase)
+		set usesPoints [regexp {\d\.\d} $file_data]
 
 		#Each line: frequency [Hz] > 0, magnitude [dB], phase [deg] and optionally quality (1 = good).
 		#Lines that don't start with a number (headers) are skipped; any other bad line refuses
@@ -138,11 +141,22 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 				#Commas inside quotes are decimal commas ("1000","-3,01","-45,2"): split on the commas
 				#outside quotes only (splitting on every comma made 7 fields and refused the file)
 				set parts [import::splitQuoted $line ","]
-				#A thousands separator in the frequency ("1,000", "10,000" from a number format) can't
-				#be told from a decimal comma and would be read as 1 Hz: refuse such a line.  Only the
-				#frequency (a gain or phase read as thousands would be out of range or absurd), not with a
-				#lone 0 in front ("0,125" is always a decimal comma)
-				if {[regexp {^[+]?[1-9]\d{0,2}(,\d{3})+$} [string trim [lindex $parts 0] " \""]]} {
+				#A thousands separator ("1,000", "-1,080" from a number format) can't be told from a
+				#decimal comma with 3 decimals by itself: refuse such a line rather than read 1 Hz or
+				#-1.08 deg.  In a file with decimal commas only the frequency is checked: a gain or phase
+				#with 3 decimals ("-3,012", "-45,250") is ordinary there, and a gain read as thousands
+				#would be out of range anyway; a phase of thousands of degrees written with a thousands
+				#separator in such a file can't be told apart (it is read as a decimal comma).  In a
+				#file that has decimal points elsewhere every field is checked.  Not with a lone 0 in
+				#front ("0,125" is always a decimal comma).
+				#(data lines only: a header or note such as "Points","1,000" is skipped further down)
+				set checked [expr {$usesPoints ? $parts : [lrange $parts 0 0]}]
+				if {![regexp {^[-+]?\d} [string trim [lindex $parts 0] " \""]]} {set checked {}}
+				set thousands 0
+				foreach field $checked {
+					if {[regexp {^[-+]?[1-9]\d{0,2}(,\d{3})+$} [string trim $field " \""]]} {set thousands 1}
+				}
+				if {$thousands} {
 					set badLine $i
 					break
 				}

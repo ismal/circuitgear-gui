@@ -422,9 +422,9 @@ foreach {label gain lag srcDb cDb cPh inv want} {
 	}
 	check "auto, $label: $want" $ok [polText $r]
 }
-#45-90 degrees lag, no even harmonics in the input: the phase's sign, not the noise's.  With a 1
-#standard deviation leaning about 1 run in 6 was wrong (6 of 6 right only by the seed); its own seed
-#so the earlier checks' use of rand() doesn't matter
+#45-90 degrees lag, no even harmonics in the input: the phase's sign, not the noise's.  Without the
+#2 times model ratio (a 1 standard deviation leaning alone) about 1 run in 6 was wrong, and 6 of 6
+#passed only by the seed; its own seed so the earlier checks' use of rand() doesn't matter
 expr {srand(2026)}
 set right 0
 for {set j 0} {$j < 12} {incr j} {
