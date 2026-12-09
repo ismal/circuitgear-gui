@@ -322,9 +322,13 @@ Settings and generator
   there).  The even harmonics alone are not enough either: a circuit whose own H2 is about as large
   as, and opposite to, the amplified input's fits the wrong model better (simulated, gain 2, circuit
   H2 -55 dBc: -72.8 dB, inverting).  The window says how it was decided, and asks to set it by hand
-  when the phase and the even harmonics disagree, or when neither can tell
+  when the phase and the even harmonics disagree, or when neither can tell.  The even harmonics are
+  compared on their averages, against the noise of the average: a test on the per-capture power
+  (whose noise averaging doesn't lower) missed a circuit lagging by more than 135 degrees and showed
+  it as the other polarity, decided (simulated, 150 degree lag, input H2 -64 dBc: circuit H2 -58 dB
+  instead of -85); it is now flagged.  No false flags in 160 simulated runs on noise
  -A clipped capture is reported on the channel that clipped (the FFT panel blamed the source
-  channel when the reference clipped, and the Distortion Analyzer named only one of the two)
+  channel when the reference clipped, and the Distortion Analyzer named no channel)
  -Frequency: from the spectrum's largest peak, refined to its exact maximum.  The level crossings
   used before miscounted on small, noisy signals (simulated, 8 codes amplitude in 2.5 codes rms
   noise: 20 of 20 captures wrong by up to 1900 Hz; now all within 1.3 Hz)

@@ -963,7 +963,8 @@ proc fft::hrWrap {text width} {
 # frequency from the spectrum's peak refined to the exact maximum, harmonics up to 2 bins below
 # half the sample rate with the leakage between them taken out, at least 4 periods and 4 A/D steps,
 # clipped captures left out, a harmonic counted when it passes the 1-in-1000 noise test, and the
-# circuit's polarity told from the input's even harmonics.  (It used its own: the centroid of the
+# circuit's polarity told from the fundamental's phase, or near 90 degrees from the input's even
+# harmonics.  (It used its own: the centroid of the
 # peak, 4 bins from half the sample rate, at least 6 periods, clipped captures kept, and more than
 # 90 degrees phase shift taken as inverting.)
 proc fft::updateHighRes {} {

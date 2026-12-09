@@ -342,5 +342,51 @@ check "auto, gain 2, circuit H2 against the input's: not inverting, by the phase
 check "auto, gain 2, circuit H2 against the input's: H2 at -55 dB" \
 	[expr {abs([lindex [dict get $r h] 0 1]+55) < 0.7}] [format "H2 %.2f dB" [lindex [dict get $r h] 0 1]]
 
+#Auto with small input even harmonics, 100 captures, circuit H2 -100 dBc.  A lag of more than 135
+#degrees looks like the other polarity by the phase; the averaged even harmonics must flag it (the
+#test on the per-capture power missed these and showed H2 20-27 dB too high as decided).  At 100
+#degrees the phase tells nothing and the even harmonics' leaning must be used.
+proc autoRun {gain tau srcDb A1} {
+	dist::resetPair
+	for {set i 0} {$i < 100} {incr i} {
+		set th [expr {2*$::pi*rand()}]
+		set xA [synth harm [list [list 2 $srcDb 0.4]] theta $th noise 0.75 round 1 A1 $A1]
+		set xB [synth harm [list [list 2 $srcDb 0.4]] theta $th tau $tau gain $gain \
+			extra {{2 -100 0.3}} noise 0.75 round 1 A1 $A1]
+		dist::addPair [dist::analysePair $xA $xB 0] auto
+	}
+	dist::resultsPair
+}
+#delay for a lag: deg/360 periods of 901.3 Hz at 52054 Hz
+proc lagTau {deg} {expr {$deg/360.0*52054.0/901.3}}
+foreach {label gain lag srcDb A1 basisOk} {
+	"not inverting, 150 deg lag, input H2 -64 dBc, 200 codes" 0.8 150 -64 200.0 conflict
+	"inverting, 150 deg extra lag, input H2 -70 dBc, 200 codes" -0.8 150 -70 200.0 conflict
+	"not inverting, 150 deg lag, input H2 -76 dBc, 760 codes" 0.8 150 -76 760.0 conflict
+} {
+	set r [autoRun $gain [lagTau $lag] $srcDb $A1]
+	check "auto, $label: flagged" [expr {[dict get $r basis] eq $basisOk && ![dict get $r decided]}] \
+		[format "%s, basis %s, H2 %.1f dB" [expr {[dict get $r inverting] ? "inverting" : "not inverting"}] \
+			[dict get $r basis] [lindex [dict get $r h] 0 1]]
+}
+foreach {label gain inv} {"not inverting, 100 deg lag" 0.8 0 "inverting, 100 deg extra lag" -0.8 1} {
+	set r [autoRun $gain [lagTau 100] -80 760.0]
+	check "auto, $label, input H2 -80 dBc: right polarity, H2 low" \
+		[expr {[dict get $r inverting] == $inv && [dict get $r basis] in {even unclear} && [lindex [dict get $r h] 0 1] < -85}] \
+		[format "%s, basis %s, H2 %.1f dB" [expr {[dict get $r inverting] ? "inverting" : "not inverting"}] \
+			[dict get $r basis] [lindex [dict get $r h] 0 1]]
+}
+#A large circuit H2 and none in the input, in phase: no false conflict from the noise
+dist::resetPair
+for {set i 0} {$i < 100} {incr i} {
+	set th [expr {2*$::pi*rand()}]
+	set xA [synth theta $th noise 0.75 round 1]
+	set xB [synth theta $th gain 0.8 extra {{2 -50 1.0}} noise 0.75 round 1 A1 700.0]
+	dist::addPair [dist::analysePair $xA $xB 0] auto
+}
+set r [dist::resultsPair]
+check "auto, circuit H2 -50 dBc, none in the input, 0 deg: by the phase, no conflict" \
+	[expr {[dict get $r basis] eq "phase" && ![dict get $r inverting]}] [dict get $r basis]
+
 puts [format "\n%d checks, %d failed" $::checks $::fails]
 exit [expr {$::fails ? 1 : 0}]

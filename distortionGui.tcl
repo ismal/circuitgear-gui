@@ -507,8 +507,9 @@ proc distgui::analyseOne {} {
 		}
 	}
 	if {$distgui::reference} {
-		#Auto: both models are kept and dist::resultsPair takes the one the even harmonics fit
-		#(more than 90 degrees from the input used to count as inverting, wrong for a delay)
+		#Auto: both models are kept; dist::resultsPair picks by the fundamental's phase within 45
+		#degrees of 0 or 180, otherwise by the input's even harmonics (more than 90 degrees from the
+		#input used to count as inverting, wrong for a delay)
 		dist::addPair $pair [dict get {auto auto normal normal inverting invert} $distgui::polarity]
 	}
 	dist::add $mM
