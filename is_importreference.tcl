@@ -171,7 +171,7 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 				#with 3 decimals ("-3,012", "-45,250") is ordinary there, and a gain read as thousands
 				#would be out of range anyway; a phase of thousands of degrees written with a thousands
 				#separator in such a file can't be told apart (it is read as a decimal comma).  In a
-				#file that has decimal points elsewhere every field is checked.  Not with a lone 0 in
+				#file whose comma-separated data lines have decimal points every field is checked.  Not with a lone 0 in
 				#front ("0,125" is always a decimal comma).
 				#(data lines only: a header or note such as "Points","1,000" or "2026-12-09","1,000"
 				#is skipped further down)
