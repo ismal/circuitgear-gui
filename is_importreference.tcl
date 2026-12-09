@@ -66,6 +66,29 @@ proc import::importGainPhaseAsReferenceCSV3 {} {
 }
 
 
+# import::splitQuoted
+#
+# Splits a line at sep, except where sep is inside double quotes.  The quotes stay in the fields
+# (the caller trims them); "" inside quotes is a quote, as in CSV.
+proc import::splitQuoted {line sep} {
+	set fields {}
+	set field ""
+	set quoted 0
+	foreach c [split $line ""] {
+		if {$c eq "\""} {
+			set quoted [expr {!$quoted}]
+			append field $c
+		} elseif {($c eq $sep) && !$quoted} {
+			lappend fields $field
+			set field ""
+		} else {
+			append field $c
+		}
+	}
+	lappend fields $field
+	return $fields
+}
+
 proc import::importGainPhaseAsReferenceCSV {k} {
 	variable importData
 	
@@ -111,6 +134,10 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 				set parts [split [string map {, .} $line] ";"]
 			} elseif {[string first "\t" $line] >= 0} {
 				set parts [split [string map {, .} $line] "\t"]
+			} elseif {[string first "\"" $line] >= 0} {
+				#Commas inside quotes are decimal commas ("1000","-3,01","-45,2"): split on the commas
+				#outside quotes only (splitting on every comma made 7 fields and refused the file)
+				set parts [lmap field [import::splitQuoted $line ","] {string map {, .} $field}]
 			} else {
 				set parts [split $line ","]
 			}
@@ -147,7 +174,7 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 			tk_messageBox	\
 				-icon warning	\
 				-title "Import Reference"	\
-				-message "Line $badLine of the file is not valid.\nEach line must hold: frequency (Hz, above 0), gain (dB), phase (degrees) and optionally quality, separated by commas (or by semicolons, with decimal commas).\nNothing was imported."	\
+				-message "Line $badLine of the file is not valid.\nEach line must hold: frequency (Hz, above 0), gain (dB), phase (degrees) and optionally quality, separated by commas (decimal commas only in quoted values, e.g. \"-3,01\"), or by semicolons or tabs (then with decimal commas or points).\nNothing was imported."	\
 				-type ok
 			return
 		}

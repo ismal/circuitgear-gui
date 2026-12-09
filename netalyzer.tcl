@@ -48,6 +48,10 @@ set startValuePow [expr {log10($startFrequency)}]
 set endValuePow [expr {log10($endFrequency)}]
 set frequencyLogStep 1.1
 set frequencyLinStep 100
+#What the step slider and the typed step (net::setFrequencyStep) allow; settings files and bode.cfg
+#are checked against the same ranges (the slider used to change a value outside them silently)
+set logStepRange {1.01 1.25}
+set linStepRange {0.1 100000}
 set frequencyStepMode "log"
 #Step option shown in the GUI: "log" (multiply by frequencyLogStep), "decade" (frequencyDecadePoints
 #points spaced evenly in Hz inside each decade, still on the log axis) or "linear".
@@ -324,10 +328,12 @@ proc net::toggleOpMode {} {
 		#level comes back from the trigger cursor)
 		#The generator's amplitude too: a sweep sets the amplitude slider to its maximum and moves it
 		#to keep the signals in range, and leaving the analyzer sends the slider's value
+		#The trigger mode too: entering sets Single-Shot and a sweep Auto; leaving used to set Auto
+		#whatever it was, and Save Settings in the analyzer wrote the analyzer's
 		if {$previousMode eq "CircuitGear"} {
 			set ::net::scopeSettingsBefore [list $vertical::couplingA $vertical::couplingB \
 				$vertical::verticalIndexA $vertical::verticalIndexB $timebase::timebaseIndex \
-				$wave::amplitude]
+				$wave::amplitude $trigger::triggerMode]
 		}
 		#Go away, scope
 		grid forget .scope
@@ -455,11 +461,14 @@ proc net::toggleOpMode {} {
 			}
 			wave::resendGenerator
 		}
-		#The scope's coupling, ranges and timebase from before the network analyzer (a sweep left
-		#both channels AC coupled on its own ranges, at the sample rate of its last point)
+		#The scope's coupling, ranges, timebase and trigger mode from before the network analyzer (a
+		#sweep left both channels AC coupled on its own ranges, at the sample rate of its last point)
+		set restoreTriggerMode "Auto"
 		if {($previousMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
-			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex amplitude
+			lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex amplitude \
+				savedTriggerMode
 			unset ::net::scopeSettingsBefore
+			if {$savedTriggerMode in $trigger::triggerModes} {set restoreTriggerMode $savedTriggerMode}
 			set vertical::verticalIndexA $indexA
 			vertical::adjustVertical .scope.verticalA A same
 			set vertical::verticalIndexB $indexB
@@ -475,7 +484,7 @@ proc net::toggleOpMode {} {
 		#Find the "Clear plots command in the view menu and remove it"
 		#set temp [.menubar.view.viewmenu index "Clear Bode Plots"]
 		#.menubar.view.viewmenu delete $temp
-		set trigger::triggerMode "Auto"
+		set trigger::triggerMode $restoreTriggerMode
 		trigger::selectTriggerMode
 
 		grid .scope -row 2 -column 0 -columnspan 2
@@ -2166,10 +2175,12 @@ proc net::processFreqPoint {} {
 	net::createCosRef $freq
 	
 	#Retrieve data from scope and convert it
+	#Without the scope's Invert option (its menu stays on in the analyzer): an inverted channel
+	#turned the measured phase by 180 degrees
 	set dataARaw $dataA
-	set dataA [vertical::sampleVoltages $dataARaw A]
+	set dataA [vertical::snapshotVoltages $dataARaw [lreplace [vertical::conversionSnapshot A] 3 3 0]]
 	set dataBRaw $dataB
-	set dataB [vertical::sampleVoltages $dataBRaw B]
+	set dataB [vertical::snapshotVoltages $dataBRaw [lreplace [vertical::conversionSnapshot B] 3 3 0]]
 	
 	# IS addition, debug code which should be ignored and did not really worked
 	# phase calculation from the picoscope forum without reference signals
@@ -2328,11 +2339,8 @@ proc net::processFreqPoint {} {
 	set delay [net::channelDelay]
 	set phase [expr {$degB-$degA+360.0*$freq*$delay}]
 	net::dbg "NET:   B-A [format %.3f [expr {$degB-$degA}]] deg, channel delay [format %.0f [expr {$delay*1E9}]] ns corrected"
-	if {$phase > $net::phaseOffset} {
-		set phase [expr {-360 + $phase} ]
-	} elseif { $phase < [expr {$net::phaseOffset-360}]} {
-		set phase [expr {360 + $phase}]
-	}
+	#Into the phase axis' range by whole turns (one turn wasn't always enough with the correction)
+	set phase [net::wrapPhase $phase]
 
 	#A zero magnitude would give log(0) = -Inf (hangs the axis scaling) or 0/0 (stalls the sweep),
 	#so record a floor value and flag the point as questionable instead
@@ -3896,8 +3904,8 @@ proc net::selectStepMode {} {
 	} elseif {$net::frequencyStepMode == "log"} {
 		#Resolution 0.001, so a typed step such as 1.115 is not rounded by the slider
 		.net.controls.inputs.frequencyStep	configure	\
-			-from 1.01		\
-			-to 1.25		\
+			-from [lindex $net::logStepRange 0]	\
+			-to [lindex $net::logStepRange 1]	\
 			-resolution 0.001	\
 			-variable net::frequencyLogStep
 			
@@ -3906,8 +3914,8 @@ proc net::selectStepMode {} {
 	
 	} else {
 		.net.controls.inputs.frequencyStep	configure	\
-			-from 0.1		\
-			-to 100000		\
+			-from [lindex $net::linStepRange 0]	\
+			-to [lindex $net::linStepRange 1]	\
 			-resolution 0.1	\
 			-variable net::frequencyLinStep
 			
@@ -3951,7 +3959,7 @@ proc net::setFrequencyStep {} {
 		}
 	} elseif { [string is double -strict $newStep] } {
 		if {$net::frequencyStepMode == "log"} {
-			if {$newStep >= 1.01 && $newStep <= 1.25} {
+			if {[net::cfgNumberIn $newStep {*}$net::logStepRange]} {
 				set net::frequencyLogStep $newStep
 			} else {
 				tk_messageBox	\
@@ -3962,7 +3970,7 @@ proc net::setFrequencyStep {} {
 					-icon warning
 			}
 		} else {
-			if {$newStep >= 0.1 && $newStep <= 100000} {
+			if {[net::cfgNumberIn $newStep {*}$net::linStepRange]} {
 				set net::frequencyLinStep $newStep
 			} else {
 				tk_messageBox	\
@@ -4880,11 +4888,19 @@ proc net::readSweepParameterSettings {} {
 		}
 		#The other settings are only taken when they are valid; otherwise the current value stays
 		#(a non-numeric phase offset, for example, made every sweep point fail)
-		if {([gets $fileId line] >= 0) && [net::cfgNumberIn $line 1.0 10.0 1]} {
-			set net::frequencyLogStep $line
+		if {[gets $fileId line] >= 0} {
+			if {[net::cfgNumberIn $line {*}$net::logStepRange]} {
+				set net::frequencyLogStep $line
+			} else {
+				puts "bode.cfg: logarithmic step \"$line\" not within [join $net::logStepRange -], $net::frequencyLogStep kept"
+			}
 		}
-		if {([gets $fileId line] >= 0) && [net::cfgNumberIn $line 0.0 200000.0 1]} {
-			set net::frequencyLinStep $line
+		if {[gets $fileId line] >= 0} {
+			if {[net::cfgNumberIn $line {*}$net::linStepRange]} {
+				set net::frequencyLinStep $line
+			} else {
+				puts "bode.cfg: linear step \"$line\" not within [join $net::linStepRange -] Hz, $net::frequencyLinStep kept"
+			}
 		}
 		if {([gets $fileId line] >= 0) && ($line in {log linear})} {
 			set net::frequencyStepMode $line

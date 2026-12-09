@@ -820,6 +820,10 @@ proc ::usbSerial::closeSerialPort {} {
 	set scope::lastStripReply 0
 	#A sweep can't continue without its device, and neither can strip chart / scan sampling
 	net::stopSweep
+	#No reply of the old connection will come: a capture the sweep was waiting for made the next
+	#START wait for it, 12 s or more ("Waiting for last capture")
+	set net::capturePending 0
+	set net::ignoredCapture 0
 	scope::stripChartConnectionLost
 	set serialStatus "Disconnected"
 	.menubar.serialPortStatus configure -background red

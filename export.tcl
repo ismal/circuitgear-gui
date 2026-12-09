@@ -82,7 +82,10 @@ proc export::exportCSV {} {
 		}
 		set freqData [lrange $net::xFreq 0 $n-1]
 		set magData [lrange $net::yMag 0 $n-1]
-		set phaseData [lrange $net::yPhase 0 $n-1]
+		#Into the phase axis' range, as the plot shows them (net::wrapPhase): the axis can be changed
+		#after the sweep (right-click on the phase plot), and the delay correction could leave a
+		#point outside it
+		set phaseData [lmap p [lrange $net::yPhase 0 $n-1] {net::wrapPhase $p}]
 		set qualityData [lrange $net::quality 0 $n-1]
 	} else {
 		return

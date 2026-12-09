@@ -475,9 +475,13 @@ proc saveSettings {} {
 	set timebaseIndex $timebase::timebaseIndex
 	#Likewise the generator amplitude: a sweep moves the slider, the user's is kept
 	set amplitude $wave::amplitude
+	#And the trigger mode: the analyzer sets Single-Shot, a sweep Auto
+	set triggerMode $trigger::triggerMode
 	if {($::opMode in {Netalyzer Impedance}) && [info exists ::net::scopeSettingsBefore]} {
-		lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex savedAmplitude
+		lassign $::net::scopeSettingsBefore couplingA couplingB indexA indexB timebaseIndex savedAmplitude \
+			savedTriggerMode
 		if {$savedAmplitude ne ""} {set amplitude $savedAmplitude}
+		if {$savedTriggerMode in $trigger::triggerModes} {set triggerMode $savedTriggerMode}
 	}
 	puts $fileId $indexA
 	puts $fileId $indexB
@@ -488,7 +492,7 @@ proc saveSettings {} {
 	puts $fileId $timebaseIndex
 	
 	#Save trigger settings
-	puts $fileId $trigger::triggerMode
+	puts $fileId $triggerMode
 	puts $fileId $trigger::triggerSlope
 	puts $fileId $trigger::triggerSource
 	
@@ -619,6 +623,13 @@ proc loadSettings {} {
 			return
 		}
 		set returnTo $::opMode
+		#Leaving the analyzer clears the sweep and hides the reference curves: keep them for the
+		#return (they were lost on every Load Settings in the analyzer)
+		set keepNet {}
+		foreach v {xFreq yMag yPhase quality referenceEnabled referenceEnabled0 referenceEnabled1
+				referenceEnabled2 referenceEnabled3} {
+			lappend keepNet $v [set ::net::$v]
+		}
 		set ::opMode CircuitGear
 		net::toggleOpMode
 	}
@@ -758,6 +769,8 @@ proc loadSettings {} {
 	net::checkFrequencyRange
 
 	if {$returnTo ne ""} {
+		#Drawn by toggleOpMode on the new axis (net::update_xValues places them by frequency)
+		foreach {v value} $keepNet {set ::net::$v $value}
 		set ::opMode $returnTo
 		net::toggleOpMode
 	}
@@ -795,8 +808,8 @@ proc settingsProblem {settings} {
 		{29 {[{*}$finite $v] && ($v > 0)} "sweep start frequency above 0 Hz"} \
 		{31 {[{*}$finite $v] && ($v > 0) && ($v <= $maxEnd)} "sweep end frequency above 0 Hz, at most $maxEnd Hz"} \
 		{32 {$v in {log linear}} "sweep step mode log or linear"} \
-		{33 {[net::cfgNumberIn $v 1.0 10.0 1]} "logarithmic step above 1, at most 10"} \
-		{34 {[net::cfgNumberIn $v 0.0 200000.0 1]} "linear step above 0, at most 200000 Hz"} \
+		{33 {[net::cfgNumberIn $v {*}$net::logStepRange]} "logarithmic step [join $net::logStepRange -]"} \
+		{34 {[net::cfgNumberIn $v {*}$net::linStepRange]} "linear step [join $net::linStepRange -] Hz"} \
 		{35 {[net::cfgNumberIn $v 0.0 100.0]} "sweep amplitude 0-100 %"} \
 	]
 	for {set i 13} {$i <= 20} {incr i} {

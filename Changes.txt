@@ -216,6 +216,23 @@ Network analyzer
 -CSV reference import checks every line and reads files with decimal commas (semicolon separated)
 -Export writes only complete points and warns when there is no sweep data
 -Old curves are removed when a new sweep stops after its first point
+-Leaving the analyzer puts the scope's trigger mode back (Normal, Single-Shot, External); it was
+ always set to Auto.  Save Settings in the analyzer writes that trigger mode, not the analyzer's
+ Single-Shot or the sweep's Auto
+-Load Settings in the analyzer keeps the finished sweep and the reference curves shown; the round
+ trip through the oscilloscope cleared the sweep and hid the references
+-Export writes the phase in the phase axis' range, as the plot shows it, also after the axis was
+ changed; the measured phase is moved into it by whole turns (one turn wasn't always enough with
+ the channel delay correction)
+-START after a lost or closed connection no longer waits 12 s or more ("Waiting for last capture")
+ for a capture of the old connection that will never come
+-CSV reference import reads comma separated files with decimal commas in quotes ("-3,01"); it
+ refused them
+-The scope's Invert option no longer turns the analyzer's phase by 180 degrees (tested: channel B
+ inverted, 1-3 kHz, phase unchanged)
+-A frequency step from a settings file or bode.cfg outside what the step slider allows (1.01-1.25,
+ 0.1-100000 Hz) is refused with a message (bode.cfg: the current value stays) instead of being
+ changed by the slider without a word
 
 Settings and generator
 -Load Settings checks every value first and refuses a bad file without changing anything
