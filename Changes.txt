@@ -218,7 +218,8 @@ Network analyzer
 -Old curves are removed when a new sweep stops after its first point
 -Leaving the analyzer puts the scope's trigger mode back (Normal, Single-Shot, External); it was
  always set to Auto.  Save Settings in the analyzer writes that trigger mode, not the analyzer's
- Single-Shot or the sweep's Auto
+ Single-Shot or the sweep's Auto.  In Normal, Single-Shot and External the first capture is
+ requested again once the trigger level is back (it was armed at the sweep's 0 V)
 -Load Settings in the analyzer keeps the finished sweep and the reference curves shown; the round
  trip through the oscilloscope cleared the sweep and hid the references
 -Export writes the phase in the phase axis' range, as the plot shows it, also after the axis was
@@ -227,7 +228,8 @@ Network analyzer
 -START after a lost or closed connection no longer waits 12 s or more ("Waiting for last capture")
  for a capture of the old connection that will never come
 -CSV reference import reads comma separated files with decimal commas in quotes ("-3,01"); it
- refused them
+ refused them.  A quoted thousands separator ("1,000") can't be told from a decimal comma and is
+ refused, not read as 1 Hz
 -The scope's Invert option no longer turns the analyzer's phase by 180 degrees (tested: channel B
  inverted, 1-3 kHz, phase unchanged)
 -A frequency step from a settings file or bode.cfg outside what the step slider allows (1.01-1.25,
@@ -348,8 +350,12 @@ Settings and generator
   differ by a dB or two and the test alone flagged ordinary amplifiers (simulated, 0 degrees, input
   H2 -80 dBc, circuit H2 -60 dBc: flagged for 2 of 8 phases of the circuit's H2) and decided near
   90 degrees by chance.  Near 90 degrees without a clear answer it goes by the even harmonics'
-  leaning if they have one, else by the phase.  No false flags in 160 simulated runs on noise, and
-  none in 120 with the circuit's H2 20 dB above the input's at 0, 80, 90, 100 and 180 degrees
+  leaning if they have one (models 2 times apart, 2 standard deviations), else by the phase; with a
+  1 standard deviation leaning, noise alone picked the wrong sign in about 1 run in 6.  No false
+  flags in 160 simulated runs on noise, and none in 120 with the circuit's H2 20 dB above the
+  input's at 0, 80, 90, 100 and 180 degrees.  Not avoidable on these data: a circuit whose own even
+  harmonics are about 3 to 17 dB above the input's and near antiphase to them can be taken for the
+  other polarity without a flag; set the polarity by hand when you know it
  -A clipped capture is reported on the channel that clipped (the FFT panel blamed the source
   channel when the reference clipped, and the Distortion Analyzer named no channel)
  -Frequency: from the spectrum's largest peak, refined to its exact maximum.  The level crossings

@@ -422,13 +422,16 @@ foreach {label gain lag srcDb cDb cPh inv want} {
 	}
 	check "auto, $label: $want" $ok [polText $r]
 }
-#45-90 degrees lag, no even harmonics in the input: the phase's sign, not the noise's
+#45-90 degrees lag, no even harmonics in the input: the phase's sign, not the noise's.  With a 1
+#standard deviation leaning about 1 run in 6 was wrong (6 of 6 right only by the seed); its own seed
+#so the earlier checks' use of rand() doesn't matter
+expr {srand(2026)}
 set right 0
-for {set j 0} {$j < 6} {incr j} {
+for {set j 0} {$j < 12} {incr j} {
 	set r [autoRun2 64 0.8 [lagTau 60] {} {{2 -70 1.0}}]
 	if {![dict get $r inverting]} {incr right}
 }
-check "auto, 60 deg lag, no input even harmonics: not inverting in 6 of 6 runs" [expr {$right == 6}] "$right of 6"
+check "auto, 60 deg lag, no input even harmonics: not inverting in 12 of 12 runs" [expr {$right == 12}] "$right of 12"
 
 puts [format "\n%d checks, %d failed" $::checks $::fails]
 exit [expr {$::fails ? 1 : 0}]

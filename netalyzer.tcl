@@ -501,6 +501,13 @@ proc net::toggleOpMode {} {
 			set trigger::triggerVoltage $cursor::triggerVoltage
 			cursor::reDrawTriggerCursor
 			trigger::updateTriggerLevel
+			#The capture adjustTimebase requested went out with the sweep's 0 V level still set.  In
+			#Normal, Single-Shot or External it waits for a trigger (in Single-Shot it is the only
+			#one): request it again, now armed at the user's level (a new request replaces it)
+			if {$restoreTriggerMode ne "Auto"} {
+				after cancel $scope::acquireId
+				scope::acquireWaveform
+			}
 		}
 
 		destroy .menubar.netView
