@@ -582,7 +582,7 @@ proc dist::addPair {pair {gains ""} {accVar ::dist::accPair}} {
 #              180 degrees), even (auto: the phase is near 90 degrees, so the even harmonics decide),
 #              conflict (auto: from the phase, but the even harmonics clearly fit the other model),
 #              unclear (auto: phase near 90 degrees and the even harmonics too small to tell; their
-#              leaning is used)
+#              leaning is used if they have one, else the phase's sign)
 #   decided    1 for set, phase and even
 #
 #Auto.  The data can't tell the models apart in general: B_k = D_k + G_k A_k with the right model is
@@ -595,8 +595,11 @@ proc dist::addPair {pair {gains ""} {accVar ::dist::accPair}} {
 #180 (inverting).  Only in between, where a delay or a filter's lag can't be told from an inversion,
 #the even harmonics decide, assuming the circuit's own even harmonics are smaller than the input's:
 #then the input's cancel with the right model and double with the wrong one, so the right model
-#leaves the smaller averaged residual.  Where the phase is clear but the even harmonics clearly fit
-#the other model (a circuit lagging by more than 135 degrees, or the case above), it is flagged.
+#leaves the smaller averaged residual, at least 2 times smaller in power.  Where the phase is clear
+#but the even harmonics clearly fit the other model (a circuit lagging by more than 135 degrees, or
+#the case above), it is flagged.  When the circuit's own even harmonics are well above the input's,
+#the models differ too little to tell (less than 2 times): the phase decides, or near 90 degrees it
+#stays unclear.
 proc dist::resultsPair {{accVar ::dist::accPair}} {
 	upvar #0 $accVar accPair
 	set n $accPair(n)
@@ -612,8 +615,12 @@ proc dist::resultsPair {{accVar ::dist::accPair}} {
 			#lower).  Written as Re(delta conj sigma) with delta = d(+1) - d(-1) = -2 G_k A_k (the
 			#input's, through the circuit) and sigma = d(+1) + d(-1) = 2 B_k, whose noises are
 			#independent; its variance from theirs.  Clear when dP stands out of its noise by the
-			#same once-in-1000 test as the harmonics (z^2 = 2 margin).
-			set dP 0.0; set varP 0.0
+			#same once-in-1000 test as the harmonics (z^2 = 2 margin), AND one model leaves at least
+			#twice the (noise-corrected) power of the other.  Without the second condition a circuit
+			#whose own even harmonics are well above the input's was flagged whenever the input's
+			#could be resolved: dP = -4|GA|^2 - 4 Re(GA conj D) then takes its sign from the relative
+			#phase of the two, not from the polarity, and the models differ by a dB or two.
+			set dP 0.0; set varP 0.0; set rp(1) 0.0; set rp(-1) 0.0
 			for {set k 2} {$k <= $accPair(K)} {incr k 2} {
 				set ur [expr {$accPair(dr,$k,1)/$n}]; set ui [expr {$accPair(di,$k,1)/$n}]
 				set wr [expr {$accPair(dr,$k,-1)/$n}]; set wi [expr {$accPair(di,$k,-1)/$n}]
@@ -628,10 +635,18 @@ proc dist::resultsPair {{accVar ::dist::accPair}} {
 					set vd [expr {max(0.0, $p2 - $x2 - $dl2)/($n-1)}]
 					set vs [expr {max(0.0, $p2 + $x2 - $sg2)/($n-1)}]
 					set varP [expr {$varP + ($sg2*$vd + $dl2*$vs + $vd*$vs)/2}]
+					#each model's averaged residual power less the noise of the average
+					foreach t {1 -1} m2 [list [expr {$ur*$ur + $ui*$ui}] [expr {$wr*$wr + $wi*$wi}]] {
+						set v [expr {max(0.0, $accPair(d2,$k,$t)/$n - $m2)/($n-1)}]
+						set rp($t) [expr {$rp($t) + max(0.0, $m2 - $v)}]
+					}
 				}
 			}
 			set sEven [expr {$dP > 0 ? -1 : 1}]
-			set evenClear [expr {$n > 2 && $dP*$dP > 2*[margin $n]*$varP}]
+			set lo [expr {min($rp(1), $rp(-1))}]; set hi [expr {max($rp(1), $rp(-1))}]
+			set evenClear [expr {$n > 2 && $dP*$dP > 2*[margin $n]*$varP && $hi > 0 && $hi >= 2*$lo}]
+			#a leaning of at least one standard deviation, for the unclear case
+			set evenLeans [expr {$n > 2 && $dP*$dP > $varP}]
 			#cos of the fundamental's phase shift (mean gain B_1/A_1)
 			set gr $accPair(gr); set gi $accPair(gi)
 			set c [expr {hypot($gr,$gi) > 0 ? $gr/hypot($gr,$gi) : 1.0}]
@@ -643,9 +658,10 @@ proc dist::resultsPair {{accVar ::dist::accPair}} {
 				set s $sEven
 				set basis even
 			} else {
-				#near 90 degrees the phase tells nothing; the even harmonics' leaning is still the
-				#better guess
-				set s $sEven
+				#Between 45 and 135 degrees: the phase's sign is right for a circuit lagging by less
+				#than 90 degrees (inverting or not) and wrong for one lagging by 90 to 135.  A leaning
+				#of the even harmonics is the better guess; without one (noise) the phase's sign is.
+				set s [expr {$evenLeans ? $sEven : $sPhase}]
 				set basis unclear
 			}
 		}

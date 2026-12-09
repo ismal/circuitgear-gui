@@ -326,7 +326,13 @@ Settings and generator
   compared on their averages, against the noise of the average: a test on the per-capture power
   (whose noise averaging doesn't lower) missed a circuit lagging by more than 135 degrees and showed
   it as the other polarity, decided (simulated, 150 degree lag, input H2 -64 dBc: circuit H2 -58 dB
-  instead of -85); it is now flagged.  No false flags in 160 simulated runs on noise
+  instead of -85); it is now flagged.  They count only when one model also leaves at least twice
+  the power of the other: when the circuit's own even harmonics are well above the input's, the two
+  differ by a dB or two and the test alone flagged ordinary amplifiers (simulated, 0 degrees, input
+  H2 -80 dBc, circuit H2 -60 dBc: flagged for 2 of 8 phases of the circuit's H2) and decided near
+  90 degrees by chance.  Near 90 degrees without a clear answer it goes by the even harmonics'
+  leaning if they have one, else by the phase.  No false flags in 160 simulated runs on noise, and
+  none in 120 with the circuit's H2 20 dB above the input's at 0, 80, 90, 100 and 180 degrees
  -A clipped capture is reported on the channel that clipped (the FFT panel blamed the source
   channel when the reference clipped, and the Distortion Analyzer named no channel)
  -Frequency: from the spectrum's largest peak, refined to its exact maximum.  The level crossings

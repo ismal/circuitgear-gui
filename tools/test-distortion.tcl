@@ -388,5 +388,47 @@ set r [dist::resultsPair]
 check "auto, circuit H2 -50 dBc, none in the input, 0 deg: by the phase, no conflict" \
 	[expr {[dict get $r basis] eq "phase" && ![dict get $r inverting]}] [dict get $r basis]
 
+#The circuit's own H2 well above the input's, at phases against it: the models differ by a dB or
+#two, which the even harmonics can't tell even when it is significant.  No conflict at 0/180 degrees
+#and nothing decided near 90 (a significance test alone flagged or decided these).
+proc autoRun2 {nCap gain tau src dut} {
+	dist::resetPair
+	for {set i 0} {$i < $nCap} {incr i} {
+		set th [expr {2*$::pi*rand()}]
+		set xA [synth harm $src theta $th noise 0.75 round 1]
+		set xB [synth harm $src theta $th tau $tau gain $gain extra $dut noise 0.75 round 1 A1 700.0]
+		dist::addPair [dist::analysePair $xA $xB 0] auto
+	}
+	dist::resultsPair
+}
+proc polText {r} {
+	format "%s, basis %s, H2 %.1f dB" [expr {[dict get $r inverting] ? "inverting" : "not inverting"}] \
+		[dict get $r basis] [lindex [dict get $r h] 0 1]
+}
+foreach {label gain lag srcDb cDb cPh inv want} {
+	"0 deg, input H2 -80, circuit -60 at 3.14" 0.8 0 -80 -60 3.14 0 phase
+	"0 deg, input H2 -80, circuit -60 at 3.93" 0.8 0 -80 -60 3.93 0 phase
+	"0 deg, input H2 -75, circuit -55 at 2.9" 0.8 0 -75 -55 2.9 0 phase
+	"180 deg, input H2 -70, circuit -50 at 0" -0.8 0 -70 -50 0.0 1 phase
+	"180 deg, input H2 -70, circuit -50 at 1.57" -0.8 0 -70 -50 1.57 1 phase
+	"80 deg lag, input H2 -70, circuit -55 at 2.36" 0.8 80 -70 -55 2.356 0 unclear
+	"90 deg lag inverting, input H2 -70, circuit -50 at 0" -0.8 90 -70 -50 0.0 1 unclear
+} {
+	set r [autoRun2 64 $gain [lagTau $lag] [list [list 2 $srcDb 0.4]] [list [list 2 $cDb $cPh]]]
+	if {$want eq "phase"} {
+		set ok [expr {[dict get $r basis] eq "phase" && [dict get $r inverting] == $inv}]
+	} else {
+		set ok [expr {![dict get $r decided]}]
+	}
+	check "auto, $label: $want" $ok [polText $r]
+}
+#45-90 degrees lag, no even harmonics in the input: the phase's sign, not the noise's
+set right 0
+for {set j 0} {$j < 6} {incr j} {
+	set r [autoRun2 64 0.8 [lagTau 60] {} {{2 -70 1.0}}]
+	if {![dict get $r inverting]} {incr right}
+}
+check "auto, 60 deg lag, no input even harmonics: not inverting in 6 of 6 runs" [expr {$right == 6}] "$right of 6"
+
 puts [format "\n%d checks, %d failed" $::checks $::fails]
 exit [expr {$::fails ? 1 : 0}]
