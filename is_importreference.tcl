@@ -89,6 +89,18 @@ proc import::splitQuoted {line sep} {
 	return $fields
 }
 
+# import::startsWithNumber
+#
+# 1 if the first field of a comma-separated line is a number, with a decimal comma or point
+# ("1000", "1,5", "1.5e3") or with thousands separators ("1,000", "1,000,000"): a data line.
+# A header, title or date ("Frequency", "09.12.2026", "2026-12-09") is not.
+proc import::startsWithNumber {parts} {
+	set f [string trim [lindex $parts 0] " \""]
+	if {[regexp {^[-+]?[1-9]\d{0,2}(,\d{3})+$} $f]} {return 1}
+	set f [string map {, .} $f]
+	return [expr {[string is double -strict $f] && ![string match -nocase "*n*" $f]}]
+}
+
 proc import::importGainPhaseAsReferenceCSV {k} {
 	variable importData
 	
@@ -119,9 +131,21 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 		set phaseData {}
 		set qualityData {}
 		set badLine ""
-		#A number with a decimal point anywhere in the file: it doesn't use decimal commas, so a
-		#comma inside quotes there is a thousands separator ("-1,080" for an unwrapped phase)
-		set usesPoints [regexp {\d\.\d} $file_data]
+		#A value with a decimal point in a comma-separated data line: the file doesn't use decimal
+		#commas, so a comma inside quotes there is a thousands separator ("-1,080" for an unwrapped
+		#phase).  Headers, titles and notes don't count (a date "09.12.2026", "Version 2.16").
+		set usesPoints 0
+		foreach line $data {
+			set line [string trim $line]
+			if {[string first ";" $line] >= 0 || [string first "\t" $line] >= 0} {continue}
+			set parts [import::splitQuoted $line ","]
+			if {![import::startsWithNumber $parts]} {continue}
+			foreach field $parts {
+				if {[regexp {^[-+]?(\d+\.\d*|\.\d+)([eE][-+]?\d+)?$} [string trim $field " \""]]} {
+					set usesPoints 1
+				}
+			}
+		}
 
 		#Each line: frequency [Hz] > 0, magnitude [dB], phase [deg] and optionally quality (1 = good).
 		#Lines that don't start with a number (headers) are skipped; any other bad line refuses
@@ -149,9 +173,10 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 				#separator in such a file can't be told apart (it is read as a decimal comma).  In a
 				#file that has decimal points elsewhere every field is checked.  Not with a lone 0 in
 				#front ("0,125" is always a decimal comma).
-				#(data lines only: a header or note such as "Points","1,000" is skipped further down)
+				#(data lines only: a header or note such as "Points","1,000" or "2026-12-09","1,000"
+				#is skipped further down)
 				set checked [expr {$usesPoints ? $parts : [lrange $parts 0 0]}]
-				if {![regexp {^[-+]?\d} [string trim [lindex $parts 0] " \""]]} {set checked {}}
+				if {![import::startsWithNumber $parts]} {set checked {}}
 				set thousands 0
 				foreach field $checked {
 					if {[regexp {^[-+]?[1-9]\d{0,2}(,\d{3})+$} [string trim $field " \""]]} {set thousands 1}
@@ -197,7 +222,7 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 			tk_messageBox	\
 				-icon warning	\
 				-title "Import Reference"	\
-				-message "Line $badLine of the file is not valid.\nEach line must hold: frequency (Hz, above 0), gain (dB), phase (degrees) and optionally quality, separated by commas (decimal commas only in quoted values, e.g. \"-3,01\"; no thousands separator in the frequency such as \"1,000\"), or by semicolons or tabs (then with decimal commas or points).\nNothing was imported."	\
+				-message "Line $badLine of the file is not valid.\nEach line must hold: frequency (Hz, above 0), gain (dB), phase (degrees) and optionally quality, separated by commas (decimal commas only in quoted values, e.g. \"-3,01\"; no thousands separator such as \"1,000\"; in a file with decimal points no comma inside a quoted number such as \"-1,080\"), or by semicolons or tabs (then with decimal commas or points).\nNothing was imported."	\
 				-type ok
 			return
 		}
