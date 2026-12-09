@@ -138,13 +138,11 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 				#Commas inside quotes are decimal commas ("1000","-3,01","-45,2"): split on the commas
 				#outside quotes only (splitting on every comma made 7 fields and refused the file)
 				set parts [import::splitQuoted $line ","]
-				#A thousands separator ("1,000", "10,000" from a number format) can't be told from
-				#a decimal comma and would be read as 1 Hz: refuse such a line
-				set thousands 0
-				foreach field $parts {
-					if {[regexp {^[-+]?\d{1,3}(,\d{3})+$} [string trim $field " \""]]} {set thousands 1}
-				}
-				if {$thousands} {
+				#A thousands separator in the frequency ("1,000", "10,000" from a number format) can't
+				#be told from a decimal comma and would be read as 1 Hz: refuse such a line.  Only the
+				#frequency (a gain or phase read as thousands would be out of range or absurd), not with a
+				#lone 0 in front ("0,125" is always a decimal comma)
+				if {[regexp {^[+]?[1-9]\d{0,2}(,\d{3})+$} [string trim [lindex $parts 0] " \""]]} {
 					set badLine $i
 					break
 				}
@@ -185,7 +183,7 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 			tk_messageBox	\
 				-icon warning	\
 				-title "Import Reference"	\
-				-message "Line $badLine of the file is not valid.\nEach line must hold: frequency (Hz, above 0), gain (dB), phase (degrees) and optionally quality, separated by commas (decimal commas only in quoted values, e.g. \"-3,01\"; no thousands separators such as \"1,000\"), or by semicolons or tabs (then with decimal commas or points).\nNothing was imported."	\
+				-message "Line $badLine of the file is not valid.\nEach line must hold: frequency (Hz, above 0), gain (dB), phase (degrees) and optionally quality, separated by commas (decimal commas only in quoted values, e.g. \"-3,01\"; no thousands separator in the frequency such as \"1,000\"), or by semicolons or tabs (then with decimal commas or points).\nNothing was imported."	\
 				-type ok
 			return
 		}

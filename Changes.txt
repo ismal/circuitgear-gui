@@ -228,8 +228,10 @@ Network analyzer
 -START after a lost or closed connection no longer waits 12 s or more ("Waiting for last capture")
  for a capture of the old connection that will never come
 -CSV reference import reads comma separated files with decimal commas in quotes ("-3,01"); it
- refused them.  A quoted thousands separator ("1,000") can't be told from a decimal comma and is
- refused, not read as 1 Hz
+ refused them.  A quoted frequency with a thousands separator ("1,000") can't be told from a
+ decimal comma and is refused, not read as 1 Hz (so is "10,471": write frequencies without
+ thousands separators, or with a decimal point); gains and phases with 3 decimals ("-3,012",
+ "-0,013") are read as decimal commas
 -The scope's Invert option no longer turns the analyzer's phase by 180 degrees (tested: channel B
  inverted, 1-3 kHz, phase unchanged)
 -A frequency step from a settings file or bode.cfg outside what the step slider allows (1.01-1.25,
@@ -350,8 +352,10 @@ Settings and generator
   differ by a dB or two and the test alone flagged ordinary amplifiers (simulated, 0 degrees, input
   H2 -80 dBc, circuit H2 -60 dBc: flagged for 2 of 8 phases of the circuit's H2) and decided near
   90 degrees by chance.  Near 90 degrees without a clear answer it goes by the even harmonics'
-  leaning if they have one (models 2 times apart, 2 standard deviations), else by the phase; with a
-  1 standard deviation leaning, noise alone picked the wrong sign in about 1 run in 6.  No false
+  leaning if they have one (models 2 times apart, 1 standard deviation), else by the phase; without
+  the 2 times condition, noise alone picked the wrong sign in about 1 run in 6.  (A 2 standard
+  deviation leaning was tried and was worse: past 90 degrees of lag the phase's sign it fell back to
+  is always wrong; simulated, 110 degree lag, input H2 -80 dBc: right in 6 of 20, now 16 of 20.)  No false
   flags in 160 simulated runs on noise, and none in 120 with the circuit's H2 20 dB above the
   input's at 0, 80, 90, 100 and 180 degrees.  Not avoidable on these data: a circuit whose own even
   harmonics are about 3 to 17 dB above the input's and near antiphase to them can be taken for the

@@ -649,10 +649,12 @@ proc dist::resultsPair {{accVar ::dist::accPair}} {
 			set lo [expr {min($rp(1), $rp(-1))}]; set hi [expr {max($rp(1), $rp(-1))}]
 			set evenClear [expr {$n > 2 && $dP*$dP > 2*[margin $n]*$varP && $hi > 0 && $hi >= 2*$lo}]
 			#A leaning, for the unclear case: the models at least 2 times apart (otherwise the sign of
-			#dP comes from the relative phase of the circuit's and the input's harmonics, not from the
-			#polarity) and dP at least 2 standard deviations (noise alone: about 1 in 40 wrong; at 1
-			#standard deviation it was 1 in 6)
-			set evenLeans [expr {$n > 2 && $hi > 0 && $hi >= 2*$lo && $dP*$dP > 4*$varP}]
+			#dP comes from the relative phase of the circuit's and the input's harmonics, or from noise
+			#when the input has none: then it picked the wrong sign about 1 run in 6) and dP at least
+			#1 standard deviation.  Not 2: between 90 and 135 degrees the fallback, the phase's sign, is
+			#always wrong, and a weak but right leaning is the better guess (2 standard deviations fell
+			#back for most clean circuits with small input H2, leaving it doubled in the result)
+			set evenLeans [expr {$n > 2 && $hi > 0 && $hi >= 2*$lo && $dP*$dP > $varP}]
 			#cos of the fundamental's phase shift (mean gain B_1/A_1)
 			set gr $accPair(gr); set gi $accPair(gi)
 			set c [expr {hypot($gr,$gi) > 0 ? $gr/hypot($gr,$gi) : 1.0}]
