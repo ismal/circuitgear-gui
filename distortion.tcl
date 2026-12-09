@@ -34,7 +34,8 @@
 #B_k - G_k A_k: the part of B that the source's harmonic A_k doesn't explain.  G_k is the device's
 #gain at k times the frequency, by default from the fundamental (G_1 = B_1/A_1) as a flat gain with
 #a pure delay: G_k = |G_1| exp(i k arg G_1); for an inverting device G_k = -|G_1| exp(i k
-#arg(-G_1)); auto keeps both and uses the one that fits the even harmonics (dist::addPair).  A list
+#arg(-G_1)); auto keeps both and chooses from the fundamental's phase, or near 90 degrees from the
+#even harmonics (dist::resultsPair).  A list
 #of measured gains (e.g. from the network analyser) can be given instead.
 #
 #The FFT panel's high-resolution THD (FFT.tcl) uses this engine too, with its own accumulators, so
@@ -507,13 +508,14 @@ proc dist::resetPair {{accVar ::dist::accPair}} {
 # its gain at the fundamental, G_1 = B_1/A_1:
 #   "" or normal  a flat gain with a pure delay: G_k = |G_1| exp(i k arg G_1)
 #   invert        the same for an inverting circuit: G_k = -|G_1| exp(i k arg(-G_1))
-#   auto          both kept; dist::resultsPair takes the one that fits the even harmonics
+#   auto          both kept; dist::resultsPair chooses (the fundamental's phase, or near 90 degrees
+#                 the even harmonics)
 #   a list        of measured {re im} for k = 1..K (e.g. from the network analyser)
 #The two flat models give the same G_k for odd k and opposite ones for even k: the fundamental
 #alone can't tell an inverting circuit from one that shifts the phase by more than 90 degrees (a
 #delay, a filter).  Taking more than 90 degrees as inverting (as before) left the input's even
-#harmonics in the result, twice over, for such a circuit.  The even harmonics tell: with the right
-#model the input's even harmonics cancel, with the wrong one they double.
+#harmonics in the result, twice over, for such a circuit; near 90 degrees the even harmonics tell
+#(see dist::resultsPair).
 proc dist::addPair {pair {gains ""} {accVar ::dist::accPair}} {
 	upvar #0 $accVar accPair
 	if {![info exists accPair(n)]} {resetPair $accVar}
@@ -569,16 +571,28 @@ proc dist::addPair {pair {gains ""} {accVar ::dist::accPair}} {
 # h {k levelDb noiseDb found} for k = 2..K, thd, thdLimit and found as in dist::results, source:
 # A's harmonics {k levelDb} relative to A's fundamental, and
 #   inverting  1 when the inverting model is used
-#   decided    with auto: 1 when the even harmonics tell the models apart (the wrong one leaves at
-#              least twice the power there), 0 when the input has too little even-harmonic content
-#              to tell, so the choice makes little difference; 1 for a fixed model
+#   basis      how: set (a fixed model), phase (auto: the fundamental's phase, clearly near 0 or
+#              180 degrees), even (auto: the phase is near 90 degrees, so the even harmonics decide),
+#              conflict (auto: from the phase, but the even harmonics fit the other model better),
+#              unclear (auto: phase near 90 degrees and the even harmonics too small to tell)
+#   decided    1 for set, phase and even
+#
+#Auto.  The data can't tell the models apart in general: B_k = D_k + G_k A_k with the right model is
+#the same as D'_k + (-G_k) A_k with D'_k = D_k + 2 G_k A_k.  So a circuit whose own even harmonic is
+#about as large as the input's and opposite to it looks like the other polarity with little
+#distortion.  Choosing by the even harmonics alone took such a non-inverting amplifier (0 degrees)
+#as inverting and reported its H2 up to 18 dB too low.  The phase of the fundamental is the better
+#guide where it is clear: within 45 degrees of 0 (not inverting) or of 180 (inverting).  Only in
+#between, where a delay or a filter's lag can't be told from an inversion, the even harmonics decide,
+#assuming the circuit's own even harmonics are smaller than the input's: then the input's cancel with
+#the right model and double with the wrong one (at least twice the power left).
 proc dist::resultsPair {{accVar ::dist::accPair}} {
 	upvar #0 $accVar accPair
 	set n $accPair(n)
 	if {$n == 0} {error "no captures"}
 	set b1 [expr {hypot($accPair(br,1)/$n, $accPair(bi,1)/$n)}]
 	set a1 [expr {hypot($accPair(ar,1)/$n, $accPair(ai,1)/$n)}]
-	set s 1; set decided 1
+	set s 1; set basis set
 	switch -- $accPair(mode) {
 		invert {set s -1}
 		auto {
@@ -586,11 +600,26 @@ proc dist::resultsPair {{accVar ::dist::accPair}} {
 			for {set k 2} {$k <= $accPair(K)} {incr k 2} {
 				foreach t {1 -1} {set e($t) [expr {$e($t) + $accPair(d2,$k,$t)}]}
 			}
-			set s [expr {$e(-1) < $e(1) ? -1 : 1}]
+			set sEven [expr {$e(-1) < $e(1) ? -1 : 1}]
 			set lo [expr {min($e(1), $e(-1))}]; set hi [expr {max($e(1), $e(-1))}]
-			set decided [expr {$hi > 0 && $hi >= 2*$lo}]
+			set evenClear [expr {$hi > 0 && $hi >= 2*$lo}]
+			#cos of the fundamental's phase shift (mean gain B_1/A_1)
+			set gr $accPair(gr); set gi $accPair(gi)
+			set c [expr {hypot($gr,$gi) > 0 ? $gr/hypot($gr,$gi) : 1.0}]
+			set sPhase [expr {$c < 0 ? -1 : 1}]
+			if {abs($c) >= cos(acos(-1)/4)} {
+				set s $sPhase
+				set basis [expr {($evenClear && $sEven != $sPhase) ? "conflict" : "phase"}]
+			} elseif {$evenClear} {
+				set s $sEven
+				set basis even
+			} else {
+				set s $sPhase
+				set basis unclear
+			}
 		}
 	}
+	set decided [expr {$basis in {set phase even}}]
 	set margin [margin $n]
 	set h {}; set src {}; set sum2 0.0; set limit2 0.0; set found 0
 	for {set k 2} {$k <= $accPair(K)} {incr k} {
@@ -610,7 +639,7 @@ proc dist::resultsPair {{accVar ::dist::accPair}} {
 	}
 	dict create n $n gain [list [expr {$accPair(gr)/$n}] [expr {$accPair(gi)/$n}]] \
 		h $h thd [expr {sqrt($sum2)/$b1}] thdLimit [expr {$found ? 0.0 : sqrt($limit2)/$b1}] \
-		found $found source $src inverting [expr {$s < 0}] decided $decided
+		found $found source $src inverting [expr {$s < 0}] decided $decided basis $basis
 }
 
 dist::reset

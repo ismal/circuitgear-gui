@@ -239,24 +239,29 @@ proc scope::processData {data} {
 		
 	}
 	
-	#Clear the existing scope data array and store the new values
-	#set scopeData {}
-	#lappend scopeData $dataA
-	#lappend scopeData $dataB
-	set scopeData [list $dataA $dataB]
-	
-	#Save values for export, together with how to convert them as of this capture: changing the
-	#vertical scale, ground marker or Invert afterwards must not change the exported voltages
-	set export::exportData [list $dataA $dataB	\
-		[vertical::conversionSnapshot A] [vertical::conversionSnapshot B]	\
-		[timebase::getSamplingRate]]
-	#The same for the display: a redraw of this capture after a setting change (resize, Sin(x)/x
-	#toggle) converts it as it was captured (display::captureVoltages)
-	set display::captureSettings [list [lindex $export::exportData 2] [lindex $export::exportData 3]	\
-		[timebase::getSamplingPeriod]]
+	#A capture that arrives in scan / strip chart mode is ignored (below).  It must not replace the
+	#last capture drawn either: the settings stamped on it would be the scan timebase's, and a resize
+	#or Sin(x)/x toggle back in normal mode, before the next capture, redrew it 10 times stretched
+	#(display::plotData's redraw).
+	set ignored [expr {($::opMode == "CircuitGear") && ($timebase::timebaseMode ne "normal")}]
+
+	if {!$ignored} {
+		#Clear the existing scope data array and store the new values
+		set scopeData [list $dataA $dataB]
+
+		#Save values for export, together with how to convert them as of this capture: changing the
+		#vertical scale, ground marker or Invert afterwards must not change the exported voltages
+		set export::exportData [list $dataA $dataB	\
+			[vertical::conversionSnapshot A] [vertical::conversionSnapshot B]	\
+			[timebase::getSamplingRate]]
+		#The same for the display: a redraw of this capture after a setting change (resize, Sin(x)/x
+		#toggle) converts it as it was captured (display::captureVoltages)
+		set display::captureSettings [list [lindex $export::exportData 2] [lindex $export::exportData 3]	\
+			[timebase::getSamplingPeriod]]
+	}
 
 
-	if {($::opMode == "CircuitGear") && ($timebase::timebaseMode ne "normal")} {
+	if {$ignored} {
 		#A capture that arrives in scan / strip chart mode (requested just before switching, or by a
 		#trigger change) must not be drawn over the scan display or start a second, normal capture
 		#loop next to the strip chart polling

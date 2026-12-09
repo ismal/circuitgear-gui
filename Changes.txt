@@ -79,7 +79,9 @@ Oscilloscope
  Invert, sample rate), on the current V/div, ground markers and timebase, and keeps it dashed when
  a setting changed since.  It used the current settings and was drawn solid: after crossing
  0.2 <-> 0.5 V/div in Single-Shot the trace came out 10 times too large or small, and after a
- timebase change at the wrong time scale.  The math trace and cursor times follow the same capture
+ timebase change at the wrong time scale.  The math trace and cursor times follow the same capture.
+ A capture that arrives just after switching to scan or strip chart mode (it is not shown) no longer
+ replaces the last capture, which a resize back in normal mode would have redrawn 10 times stretched
 -With straight lines between the samples, the first piece of each trace at the left edge was
  extrapolated from two samples off the screen, so at the fast timebases it started at a wrong value
 -The CGM-101's stuck trigger (after Manual Trigger, or a rate change left idle) is detected and undone without unplugging; the stale capture it sends is not shown
@@ -312,12 +314,17 @@ Settings and generator
   sample rate instead of 2, at least 6 periods instead of 4, no correction for the leakage between
   harmonics, and clipped captures kept.  Both now leave out clipped captures and signals less than 4
   A/D steps high, and show a harmonic within the noise as the most it can be ("<x")
- -Auto polarity (Subtract the other channel): told from the input's even harmonics, which cancel
-  with the right model and double with the wrong one.  More than 90 degrees phase shift used to count
-  as inverting, so a circuit with a delay or a filter's lag was taken as inverting and its input's
-  even harmonics were added to the result (simulated, 120 degree lag: H2 -43.7 dB instead of -70,
-  and an H4 of -64 dB that isn't there).  The window says how it was decided, and when the input's
-  even harmonics are too small to tell (it then makes little difference)
+ -Auto polarity (Subtract the other channel): from the phase of the fundamental when it is clearly
+  in phase or in antiphase (within 45 degrees), otherwise from the input's even harmonics, which
+  cancel with the right model and double with the wrong one.  The 90 degree rule used before took a
+  circuit with a delay or a filter's lag as inverting and added its input's even harmonics to the
+  result (simulated, 120 degree lag: H2 -43.7 dB instead of -70, and an H4 of -64 dB that isn't
+  there).  The even harmonics alone are not enough either: a circuit whose own H2 is about as large
+  as, and opposite to, the amplified input's fits the wrong model better (simulated, gain 2, circuit
+  H2 -55 dBc: -72.8 dB, inverting).  The window says how it was decided, and asks to set it by hand
+  when the phase and the even harmonics disagree, or when neither can tell
+ -A clipped capture is reported on the channel that clipped (the FFT panel blamed the source
+  channel when the reference clipped, and the Distortion Analyzer named only one of the two)
  -Frequency: from the spectrum's largest peak, refined to its exact maximum.  The level crossings
   used before miscounted on small, noisy signals (simulated, 8 codes amplitude in 2.5 codes rms
   noise: 20 of 20 captures wrong by up to 1900 Hz; now all within 1.3 Hz)

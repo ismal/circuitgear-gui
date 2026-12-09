@@ -324,6 +324,23 @@ set r [dist::resultsPair]
 check "auto without even harmonics in the input: undecided, H2 right" \
 	[expr {![dict get $r decided] && abs([lindex [dict get $r h] 0 1]+70) < 1}] \
 	[format "H2 %.2f dB" [lindex [dict get $r h] 0 1]]
+#Gain 2 at 0 degrees, input H2 -60 dBc, the circuit's own H2 -55 dBc in antiphase to the amplified
+#input's: the even harmonics alone fit "inverting" better.  The phase decides; H2 must read -55 dB.
+dist::resetPair
+for {set i 0} {$i < 100} {incr i} {
+	set th [expr {2*$::pi*rand()}]
+	set xA [synth harm {{2 -60 0.4}} theta $th noise 0.75 round 1 A1 380.0]
+	set xB [synth harm {{2 -60 0.4}} theta $th gain 2.0 extra [list [list 2 -55 [expr {0.4+$::pi}]]] \
+		noise 0.75 round 1 A1 380.0]
+	dist::addPair [dist::analysePair $xA $xB 0] auto
+}
+set r [dist::resultsPair]
+#The even harmonics disagree with the phase, so it is flagged (basis conflict, not decided)
+check "auto, gain 2, circuit H2 against the input's: not inverting, by the phase, flagged" \
+	[expr {![dict get $r inverting] && ![dict get $r decided] && [dict get $r basis] eq "conflict"}] \
+	[format "%s, basis %s" [expr {[dict get $r inverting] ? "inverting" : "not inverting"}] [dict get $r basis]]
+check "auto, gain 2, circuit H2 against the input's: H2 at -55 dB" \
+	[expr {abs([lindex [dict get $r h] 0 1]+55) < 0.7}] [format "H2 %.2f dB" [lindex [dict get $r h] 0 1]]
 
 puts [format "\n%d checks, %d failed" $::checks $::fails]
 exit [expr {$::fails ? 1 : 0}]

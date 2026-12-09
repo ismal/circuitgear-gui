@@ -458,10 +458,14 @@ proc distgui::analyseOne {} {
 	set data [dict get $p data]
 	set rawM [lindex $data [expr {$ch eq "A" ? 0 : 1}]]
 	set rawR [lindex $data [expr {$other eq "A" ? 0 : 1}]]
-	if {[distgui::isClipped $rawM $snapM] || ($distgui::reference && [distgui::isClipped $rawR $snapR])} {
+	set clippedOn {}
+	if {[distgui::isClipped $rawM $snapM]} {lappend clippedOn $ch}
+	if {$distgui::reference && [distgui::isClipped $rawR $snapR]} {lappend clippedOn $other}
+	if {[llength $clippedOn]} {
 		incr distgui::clipped
+		set on [join [lsort $clippedOn] " and "]
 		set distgui::status "Clipped capture left out ([distgui::countText]): lower the amplitude or\
-			choose a larger V/div."
+			choose a larger V/div on channel $on."
 		return
 	}
 	set vM [distgui::volts $rawM $snapM]
@@ -608,15 +612,16 @@ proc distgui::show {} {
 	distgui::drawResidual [dict get $r residual] [dict get $r amp1]
 }
 
-# Inverting or not (dist::resultsPair), and how it was decided.  The fundamental alone can't tell an
-# inverting circuit from one that shifts the phase by more than 90 degrees; the even harmonics of
-# the input can (the FFT panel says the same, fft::updateHighRes).
+# Inverting or not (dist::resultsPair), and how it was decided (its basis, as the average was taken)
 proc distgui::polarityText {rp} {
 	set t [expr {[dict get $rp inverting] ? "inverting" : "not inverting"}]
-	#(as the average was taken, whatever the window shows now)
-	if {$dist::accPair(mode) ne "auto"} {return "$t (set)"}
-	if {[dict get $rp decided]} {return "$t (auto, from the even harmonics)"}
-	return "$t? (auto: the input's even harmonics are too\n  small to tell; it makes little difference)"
+	switch -- [dict get $rp basis] {
+		set {return "$t (set)"}
+		phase {return "$t (auto, from the phase)"}
+		even {return "$t (auto: the phase is near 90 deg,\n  so from the even harmonics)"}
+		conflict {return "$t? (auto, from the phase; the even harmonics\n  fit the other: if it is, set it by hand)"}
+		default {return "$t? (auto: phase near 90 deg, and the input's\n  even harmonics too small to tell; set it by hand)"}
+	}
 }
 
 # THD from dist::results or dist::resultsPair: from the harmonics found, or, when none stands out

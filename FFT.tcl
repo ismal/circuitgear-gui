@@ -58,7 +58,8 @@ variable hrEnable 0
 variable hrCount 64
 #Subtract the harmonics already present on the other channel (the circuit's input)
 variable hrReference 0
-#Whether the circuit inverts: auto (told from the input's even harmonics), normal or inverting
+#Whether the circuit inverts: auto (dist::resultsPair: from the phase, or near 90 degrees from the
+#input's even harmonics), normal or inverting
 variable hrPolarity auto
 variable hrMaxHarmonic 10
 variable hrText "Off"
@@ -315,7 +316,7 @@ proc fft::createFFT {} {
 	}
 
 	label .fft.hr.note	\
-		-text "Reference: the other channel on the circuit's\ninput. Assumes the circuit's gain is flat up\nto the 10th harmonic. Auto tells an inverting\ncircuit by the input's even harmonics. The\nsame measurement as Tools > Distortion Analyzer."	\
+		-text "Reference: the other channel on the circuit's\ninput. Assumes the circuit's gain is flat up\nto the 10th harmonic. Auto: by the phase, near\n90 degrees by the input's even harmonics. The\nsame measurement as Tools > Distortion Analyzer."	\
 		-justify left
 
 	button .fft.hr.restart	\
@@ -1024,7 +1025,7 @@ proc fft::updateHighRes {} {
 	}
 	if {![llength $hrAcc]} {
 		set hrAcc [dict create signature $signature w $w amplitude $amplitude captures 0	\
-			sumAmplitude 0.0 used 0.0 clipped 0]
+			sumAmplitude 0.0 used 0.0 clipped 0 clippedOn {}]
 		dist::reset ::fft::hrSrc
 		dist::reset ::fft::hrRef
 		dist::resetPair ::fft::hrPair
@@ -1035,8 +1036,15 @@ proc fft::updateHighRes {} {
 	set low [tcl::mathfunc::min {*}$raw]
 	set high [tcl::mathfunc::max {*}$raw]
 	dict set hrAcc used [expr {max([dict get $hrAcc used], ($mid-$low)/($mid+0.5), ($high-$mid)/($mid+0.5))}]
-	if {[dist::clippedCodes $raw $mid] || ($useRef && [dist::clippedCodes $rawRef [lindex $snapRef 0]])} {
+	set clipSrc [dist::clippedCodes $raw $mid]
+	set clipRef [expr {$useRef && [dist::clippedCodes $rawRef [lindex $snapRef 0]]}]
+	if {$clipSrc || $clipRef} {
 		dict incr hrAcc clipped
+		#Which channel clipped, so the message names the one whose V/div to change
+		set on [dict get $hrAcc clippedOn]
+		if {$clipSrc && $source ni $on} {lappend on $source}
+		if {$clipRef && $other ni $on} {lappend on $other}
+		dict set hrAcc clippedOn [lsort $on]
 	} else {
 		dict incr hrAcc captures
 		dict set hrAcc sumAmplitude [expr {[dict get $hrAcc sumAmplitude] + $amplitude}]
@@ -1048,8 +1056,9 @@ proc fft::updateHighRes {} {
 	}
 	set captures [dict get $hrAcc captures]
 	set clipped [dict get $hrAcc clipped]
+	set clippedOn [join [dict get $hrAcc clippedOn] " and "]
 	if {$captures == 0} {
-		set hrText [fft::hrWrap "Channel $source: $clipped clipped captures left out.  Lower the amplitude or choose a larger V/div." 38]
+		set hrText [fft::hrWrap "$clipped captures left out: channel $clippedOn clipped.  Lower the amplitude or choose a larger V/div on channel $clippedOn." 38]
 		return
 	}
 
@@ -1072,17 +1081,11 @@ proc fft::updateHighRes {} {
 	set lines [list "Channel $source: $captures of $count captures"	\
 		"Fundamental $frequency, [format %.3f [expr {[dict get $hrAcc sumAmplitude]/$captures}]] V"	\
 		"A/D range used: [format %.0f [expr {100*[dict get $hrAcc used]}]] %"]
-	if {$clipped} {lappend lines "Clipped captures left out: $clipped"}
+	if {$clipped} {lappend lines "Left out, $clippedOn clipped: $clipped"}
 	if {$useRef} {
+		#(how it was decided: dist::resultsPair, as in the Distortion Analyzer)
 		set t [expr {[dict get $rP inverting] ? "inverting" : "not inverting"}]
-		if {$fft::hrPair(mode) ne "auto"} {
-			append t " (set)"
-		} elseif {[dict get $rP decided]} {
-			append t " (even harm.)"
-		} else {
-			#the input's even harmonics are too small to tell, so it makes little difference
-			append t "? (can't tell)"
-		}
+		append t [dict get {set " (set)" phase " (phase)" even " (even harm.)" conflict "? (set it)" unclear "? (set it)"} [dict get $rP basis]]
 		lappend lines "Circuit: $t"
 	}
 	lappend lines "" $heading
