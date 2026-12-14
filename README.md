@@ -81,6 +81,9 @@ To use the device:
 
 ## Licence
 
-The Tcl sources are © 2014–2016 Syscomp Electronic Design. They are distributed under the GNU General Public License, version 2 or later (see the header of `main.tcl`). The full licence text is in [LICENSE](LICENSE). The changes in this repository are under the same licence.
+This program is free software under the **GNU General Public License, version 2 or (at your option) any later version** (SPDX: `GPL-2.0-or-later`). The full licence text is in [LICENSE](LICENSE). It comes with no warranty.
 
-The packaged programs, manuals and firmware are Syscomp's own files and are kept here unchanged. For that reason this repository is private.
+- The original Tcl sources are © 2008–2016 Syscomp Electronic Design, which released them under this licence (see the header of each source file, e.g. `main.tcl`).
+- The changes and new files in this repository (including the Distortion Analyzer, the tools in `tools/`, the firmware patches in `Firmware/Mini/*.patch` and the documentation in `docs/`) are © 2026 the contributors to this repository, under the same licence.
+
+The PDF manuals, the packaged programs (`CGR201.exe`, `Syscomp CircuitGear V2.15`) and Syscomp's original firmware files (`Firmware/*/Device*.hex`) are Syscomp's own files, included unchanged for convenience. The patched firmware files (`Device1-boffin*.hex`, `Device1-trigfix.hex`) are built from Syscomp's firmware with the patches above. These files are not covered by the licence of this repository's changes; Syscomp's own terms apply to them. They will be removed if Syscomp asks.
