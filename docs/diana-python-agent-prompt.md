@@ -52,7 +52,10 @@ window and no leakage.
 locked to one 10 MHz reference). Use coherent sampling: choose f = M·fs/N with M and N coprime (M
 odd, N a power of two). Then every harmonic falls exactly on an FFT bin, and a plain rectangular
 FFT is exact. Averaging the aligned spectra is then pure DiAna. Verify that it really is coherent:
-the fundamental must sit in exactly one bin, with the neighbours more than 120 dB down.
+the fundamental must sit in exactly one bin, with its neighbours down at the noise floor of the
+averaged spectrum (no leakage skirt rising above it), and every harmonic k·f must land on a bin
+too. Don't use a fixed threshold such as 120 dB: one capture of an 11-bit A/D with N = 1024 has a
+noise floor of about −95 dBc per bin, so a perfectly coherent capture would fail it.
 
 **Path B: separate clocks (the CGM-101 case, and the usual one).** The periods do NOT fit the
 record. On the CGM-101 the generator ran 3.8% above its nominal frequency, the scope clock 1.8% fast,
@@ -84,17 +87,22 @@ Compute the windowed mean, `dc = Σ g·x / S`, and subtract it before anything e
 large DC level leaks into the fundamental and moves its peak.
 
 ### 2.3 Frequency
-1. **Coarse:** take the FFT of the windowed, DC-free record (the first 2^k samples), and find the
-   largest bin from bin 2 up to 2 bins below Nyquist. This gives ω₀ = 2π·k_peak/M with an
-   uncertainty of ±0.6 bin.
+1. **Coarse:** take the first L samples, with L the largest power of two ≤ N. Subtract **their**
+   mean, multiply them by an **L-point** Blackman-Harris window (t = 2πn/L; don't cut a piece out
+   of the N-point window, it would no longer taper to zero at the cut), and take the L-point FFT.
+   Find the largest bin p from bin 2 up to bin L/2 − 2. This gives ω₀ = 2π·p/L, with an
+   uncertainty of ±0.6·2π/L, i.e. ±0.6 bin **of the L-point FFT**.
    - **Do NOT count level or zero crossings.** The reference version did that first. On a small,
      noisy signal the noise crossed the hysteresis band near every zero crossing, the count came
      out several times too high, and captures were measured at a wrong frequency or refused. The
      spectral peak works as long as the fundamental stands out over the whole record, which gives
      about 30 dB more processing gain than a single sample.
-2. **Fine:** find the ω that maximises |Σ x_w[n]·e^(−iωn)| within ±0.6 bin of ω₀, where x_w is the
-   windowed record. Use a golden-section search, about 28 iterations. There is exactly one maximum
-   there, because the main lobe is 4 bins wide.
+2. **Fine:** find the ω that maximises |Σ x_w[n]·e^(−iωn)| within ω₀ ± 0.6·2π/L, where x_w is the
+   whole N-sample record, DC-free and windowed with the N-point window of 2.1. Mind the unit: the
+   search half-width is 0.6 bin of the L-point FFT, not of N. If N is not a power of two (e.g.
+   N = 1500, L = 1024), ±0.6 N-bins is too narrow, the search stops at its edge and every harmonic
+   is measured off-frequency. Use a golden-section search, about 28 iterations. There is exactly
+   one maximum there, because the main lobe is 4 bins wide.
    - `scipy.optimize.minimize_scalar(method="bounded")` is fine too.
    - Evaluate a single frequency with the Goertzel recurrence or a direct dot product with
      `exp(-1j*w*n)`. Both are cheap with numpy.
@@ -111,8 +119,10 @@ large DC level leaks into the fundamental and moves its peak.
 - **Signal smaller than 4 A/D steps** (fundamental peak < 4 LSB): refuse. Otherwise the converter's
   own steps are a large part of the signal.
 - **Clipped:** any raw code at or beyond the converter's limits (the CGM-101 used ≤ 1 or ≥ 2046 of
-  0..2047). Leave the capture out, and tell the user which channel clipped. Check this on the
-  **raw codes**, before converting to volts.
+  0..2047). Leave the capture out: don't analyse it and don't add it to the average. Tell the user
+  which channel clipped. Check this on the **raw codes**, before converting to volts, with a
+  separate function (`clipped_codes(raw, lo, hi)`), not inside `analyse()`, which only sees volts.
+  The number of clipped captures is a counter of the app, not of the accumulator.
 
 ### 2.5 Harmonic amplitudes, k = 1..K
 - **Pass 1:** compute `c_k = 2·Σ x_w[n]·e^(−ikωn) / S` for each k. Then
@@ -155,7 +165,7 @@ Accumulate per harmonic k:
 - the sums of ω and ω²;
 - THD+N, noise and dc;
 - the fold sums and counts;
-- the number of captures n and the number clipped.
+- the number of captures n (clipped captures never get here, see 2.4).
 
 Keep only the harmonics that every capture had: K can drop when the frequency rises.
 
@@ -239,12 +249,18 @@ Setup: put channel A on the device's **input** and channel B on its **output**.
       and a weak but right leaning is the better guess: 16 of 20 runs right at 1σ, only 6 of 20
       at 2σ.
   - **Phase clear but the even harmonics clearly say the other model:** use the phase, and flag it
-    "conflict" (a device lagging by more than 135°, or the case below).
+    "conflict". This happens with a device lagging by more than 135°, and with a device near 0° or
+    180° whose own even harmonics are above the input's and in antiphase to them (e.g. gain 2,
+    circuit H2 −55 dBc against an input H2 of −60 dBc: the phase decides correctly, flagged).
   - Report `basis` ∈ {set, phase, even, conflict, unclear}, and `decided` = basis ∈ {set, phase,
     even}. Always let the user set the polarity by hand.
 - **Known, inherent limit:** a device whose own even harmonics are about 3–17 dB above the input's
-  and nearly in antiphase can be given the wrong polarity without a flag. No rule on these data
-  can avoid that. Document it rather than chase it.
+  and nearly in antiphase can be given the wrong polarity **without a flag** when the
+  fundamental's phase is not clear: near 90° it is then taken as decided by the even harmonics,
+  and past 135° it is taken by the phase. (Near 0° or 180° the phase decides correctly and the
+  case is flagged, as above.) More than about 17 dB above, the models differ too little to tell:
+  the phase decides, or near 90° it stays unclear. No rule on these data can avoid the wrong
+  choice. Document it rather than chase it.
 
 **The two-channel floor is the channel mismatch.** With A and B both on the bare generator, the
 "device" (a wire) read gain 0.998 and THD of about −75 dB: that is the difference between the two
@@ -312,7 +328,8 @@ floor.
 
 - `engine.py`: **pure numpy, no GUI and no hardware.** It contains:
   - `analyse(x, w=None, extras=True)`, returning a dict or dataclass with w, dc, c, a, thdn, noise,
-    fold, clipped and band;
+    fold and band;
+  - `clipped_codes(raw, lo, hi)`, checked on the raw codes before `analyse()` (see 2.4);
   - `Accumulator.add()` and `.results()`;
   - `analyse_pair()`, `PairAccumulator.add()` and `.results()`;
   - `margin(n)`, `kmax(w, N)` and `limit_db()`.
@@ -356,8 +373,9 @@ to integer A/D codes, a random start phase per capture, and a small frequency dr
 captures. Required checks (all of them passed in the reference version):
 
 1. Goertzel or the dot product equals a direct DFT sum (relative error < 1e-9).
-2. One noise-free capture: frequency within 1e-6 relative; each harmonic within 0.05 dB and 0.02 rad;
-   THD exact; THD+N = THD; residual after all harmonics < −110 dB.
+2. One noise-free capture (H2 −40, H3 −60, H5 −80, H7 −100 dBc): frequency within 1e-6 relative;
+   each harmonic within 0.05 dB (0.5 dB for harmonics at −90 dBc and below) and 0.02 rad; THD
+   within 0.05 dB; THD+N = THD within 0.1 dB; residual after all harmonics < −110 dB.
 3. 200 noisy, rounded captures:
    - every harmonic within tolerance;
    - the noise per harmonic falls as √N, within 3 dB of the prediction;
@@ -377,7 +395,12 @@ captures. Required checks (all of them passed in the reference version):
 9. Auto polarity:
    - 0° and 180° are decided by the phase;
    - 60° lag with no input even harmonics gives "not inverting" in 12 of 12 seeded runs;
-   - 90–135° lag with input H2 at −80 dBc gives the right polarity and a low H2;
+   - 100° lag (not inverting, and inverting with 100° extra lag) with input H2 at −80 dBc and a
+     circuit H2 of −100 dBc: the right polarity, basis "even" or "unclear", and H2 below −85 dB.
+     Only 100° was tested. From 135° on the phase counts as clear and points to the wrong
+     polarity; it is then only flagged when the even harmonics clearly disagree (next check);
+   - 150° lag (not inverting, and inverting with 150° extra lag) with input H2 at −64 to −76 dBc:
+     flagged "conflict", not decided;
    - with no input even harmonics, the result is "unclear" with H2 right;
    - gain 2 with the circuit's H2 against the input's: not inverting, by the phase, flagged, and H2
      at −55 dB;

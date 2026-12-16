@@ -1,3 +1,8 @@
+#File: waveform.tcl
+#From Syscomp's CircuitGear 2.15 GUI (the original file had no header).
+#Modified in 2026 by the contributors to https://github.com/ismal/circuitgear-gui
+#(CircuitGear 2.16 BOFFIN mod); the changes are described in Changes.txt.
+
 
 package provide waveform 1.0
 package require Img

@@ -5,6 +5,8 @@
 #
 #Copyright 2008 Syscomp Electronic Design
 #www.syscompdesign.com
+#Modified in 2026 by the contributors to https://github.com/ismal/circuitgear-gui
+#(CircuitGear 2.16 BOFFIN mod); the changes are described in Changes.txt.
 
 #This program is free software; you can redistribute it and/or
 #modify it under the terms of the GNU General Public License as
@@ -174,7 +176,8 @@ proc import::importGainPhaseAsReferenceCSV {k} {
 				#file whose comma-separated data lines have decimal points every field is checked.
 				#Not with a lone 0 in front ("0,125" is always a decimal comma).
 				#(data lines only: a header or note such as "Points","1,000" or "2026-12-09","1,000"
-				#is skipped further down)
+				#is not checked here; before the data it is skipped further down, after it the file
+				#is refused)
 				set checked [expr {$usesPoints ? $parts : [lrange $parts 0 0]}]
 				if {![import::startsWithNumber $parts]} {set checked {}}
 				set thousands 0

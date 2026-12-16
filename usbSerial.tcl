@@ -1,5 +1,7 @@
 #File: usb_serial.tcl
 #USB Serial Port Interface Procedures
+#Modified in 2026 by the contributors to https://github.com/ismal/circuitgear-gui
+#(CircuitGear 2.16 BOFFIN mod); the changes are described in Changes.txt.
 
 #This program is free software; you can redistribute it and/or
 #modify it under the terms of the GNU General Public License as
